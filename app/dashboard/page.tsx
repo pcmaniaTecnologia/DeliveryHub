@@ -30,6 +30,7 @@ import {
   useUser, useFirestore, useCollection, useMemoFirebase, useDoc,
   addDocument, updateDocument,
 } from '@/firebase';
+import { useDashboardCompany } from './layout';
 import { collection, query, where, limit, doc, type Timestamp, serverTimestamp } from 'firebase/firestore';
 import { useState, useMemo } from 'react';
 import { subDays, format, startOfDay, endOfDay, isWithinInterval } from 'date-fns';
@@ -132,32 +133,34 @@ function RecentOrdersTable({ orders }: { orders: Order[] }) {
 
 export default function DashboardPage() {
   const { user, isUserLoading } = useUser();
+  const { companyId, access } = useDashboardCompany();
+  const activeCompanyId = companyId || user?.uid;
   const firestore = useFirestore();
   const { toast } = useToast();
 
   // ── Orders ──────────────────────────────────────────────────────────────
   const ordersRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid) return null;
+    if (!firestore || !activeCompanyId || (access && !access.some(area => ['dashboard', 'orders', 'sales', 'comandas'].includes(area)))) return null;
     const thirtyDaysAgo = subDays(new Date(), 30);
     return query(
-        collection(firestore, `companies/${user.uid}/orders`),
+        collection(firestore, `companies/${activeCompanyId}/orders`),
         where('orderDate', '>=', thirtyDaysAgo)
     );
-  }, [firestore, user?.uid]);
+  }, [firestore, activeCompanyId, access]);
   const { data: orders, isLoading: isLoadingOrders } = useCollection<Order>(ordersRef);
 
   // ── Products ────────────────────────────────────────────────────────────
   const productsRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid) return null;
-    return collection(firestore, `companies/${user.uid}/products`);
-  }, [firestore, user?.uid]);
+    if (!firestore || !activeCompanyId) return null;
+    return collection(firestore, `companies/${activeCompanyId}/products`);
+  }, [firestore, activeCompanyId]);
   const { data: products, isLoading: isLoadingProducts } = useCollection<Product>(productsRef);
 
   // ── Categories ──────────────────────────────────────────────────────────
   const categoriesRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid) return null;
-    return collection(firestore, `companies/${user.uid}/categories`);
-  }, [firestore, user?.uid]);
+    if (!firestore || !activeCompanyId) return null;
+    return collection(firestore, `companies/${activeCompanyId}/categories`);
+  }, [firestore, activeCompanyId]);
   const { data: categories } = useCollection<Category>(categoriesRef);
 
   // ── Admin Check ─────────────────────────────────────────────────────────
@@ -169,13 +172,13 @@ export default function DashboardPage() {
 
   // ── Cashier Session ─────────────────────────────────────────────────────
   const openSessionRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid) return null;
+    if (!firestore || !activeCompanyId) return null;
     return query(
-      collection(firestore, `companies/${user.uid}/cashier_sessions`),
+      collection(firestore, `companies/${activeCompanyId}/cashier_sessions`),
       where('status', '==', 'open'),
       limit(1)
     );
-  }, [firestore, user?.uid]);
+  }, [firestore, activeCompanyId]);
   const { data: openSessions } = useCollection<CashSession>(openSessionRef);
   const currentCashSession = openSessions?.[0] ?? null;
 
@@ -207,20 +210,20 @@ export default function DashboardPage() {
 
   // ── Cashier Transactions ────────────────────────────────────────────────
   const sessionTransactionsRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid || !currentCashSession) return null;
+    if (!firestore || !activeCompanyId || !currentCashSession) return null;
     return query(
-      collection(firestore, `companies/${user.uid}/cashier_transactions`),
+      collection(firestore, `companies/${activeCompanyId}/cashier_transactions`),
       where('sessionId', '==', currentCashSession.id)
     );
-  }, [firestore, user?.uid, currentCashSession?.id]);
+  }, [firestore, activeCompanyId, currentCashSession?.id]);
   const periodTransactionsRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid) return null;
+    if (!firestore || !activeCompanyId) return null;
     if (!dateRange?.from) return null;
-    return query(collection(firestore, `companies/${user.uid}/cashier_transactions`),
+    return query(collection(firestore, `companies/${activeCompanyId}/cashier_transactions`),
       where('timestamp', '>=', startOfDay(dateRange.from)),
       where('timestamp', '<=', endOfDay(dateRange.to || dateRange.from))
     );
-  }, [firestore, user?.uid, dateRange?.from, dateRange?.to]);
+  }, [firestore, activeCompanyId, dateRange?.from, dateRange?.to]);
   const { data: rawTransactions, isLoading: isLoadingTransactions } = useCollection<any>(sessionTransactionsRef);
   const { data: periodTransactions } = useCollection<any>(periodTransactionsRef);
 
@@ -259,7 +262,7 @@ export default function DashboardPage() {
     if (isNaN(amount) || amount <= 0 || !firestore || !user?.uid || !currentCashSession) return;
     setIsSavingSangria(true);
     try {
-      const transRef = collection(firestore, `companies/${user.uid}/cashier_transactions`);
+      const transRef = collection(firestore, `companies/${activeCompanyId}/cashier_transactions`);
       await addDocument(transRef, {
         sessionId: currentCashSession.id,
         type: 'withdrawal',
@@ -268,7 +271,7 @@ export default function DashboardPage() {
         paymentMethod: sangriaPaymentMethod,
         timestamp: serverTimestamp(),
       });
-      const sessDocRef = doc(firestore, `companies/${user.uid}/cashier_sessions`, currentCashSession.id);
+      const sessDocRef = doc(firestore, `companies/${activeCompanyId}/cashier_sessions`, currentCashSession.id);
       await updateDocument(sessDocRef, {
         totalWithdrawals: (currentCashSession.totalWithdrawals || 0) + amount,
       });
@@ -286,7 +289,7 @@ export default function DashboardPage() {
     if (isNaN(amount) || amount <= 0 || !firestore || !user?.uid || !currentCashSession) return;
     setIsSavingSuprimento(true);
     try {
-      const transRef = collection(firestore, `companies/${user.uid}/cashier_transactions`);
+      const transRef = collection(firestore, `companies/${activeCompanyId}/cashier_transactions`);
       await addDocument(transRef, {
         sessionId: currentCashSession.id,
         type: 'deposit',
@@ -312,7 +315,7 @@ export default function DashboardPage() {
     setIsSavingClose(true);
     try {
       const actual = Math.round(Number(closingActual) * 100) / 100;
-      const sessDocRef = doc(firestore, `companies/${user.uid}/cashier_sessions`, currentCashSession.id);
+      const sessDocRef = doc(firestore, `companies/${activeCompanyId}/cashier_sessions`, currentCashSession.id);
       await updateDocument(sessDocRef, {
         status: 'closed',
         closedAt: serverTimestamp(),
@@ -321,7 +324,7 @@ export default function DashboardPage() {
         closingBalanceActual: actual,
         note: closingNote,
       });
-      const transRef = collection(firestore, `companies/${user.uid}/cashier_transactions`);
+      const transRef = collection(firestore, `companies/${activeCompanyId}/cashier_transactions`);
       await addDocument(transRef, {
         sessionId: currentCashSession.id,
         type: 'closing',
@@ -441,7 +444,7 @@ export default function DashboardPage() {
   const totalReceived = salesByPaymentMethod.cash + salesByPaymentMethod.pix
     + salesByPaymentMethod.credit + salesByPaymentMethod.debit;
 
-  const isLoading = isUserLoading || isLoadingOrders || isLoadingAdmin || isLoadingProducts;
+  const isLoading = isUserLoading || (!!access?.some(area => ['dashboard', 'orders', 'sales', 'comandas'].includes(area)) && isLoadingOrders) || isLoadingAdmin || isLoadingProducts;
 
   const dateRangeLabel = useMemo(() => {
     if (!dateRange?.from) return '';

@@ -26,9 +26,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
-import { BellRing, Clock, DollarSign, PlusCircle, Trash2, Copy, Printer, Crown, AlertTriangle, CheckCircle, Send, MoreHorizontal, Edit } from 'lucide-react';
+import { BellRing, Clock, DollarSign, PlusCircle, Trash2, Copy, Printer, Crown, AlertTriangle, CheckCircle, Send, MoreHorizontal, Edit, UserRound } from 'lucide-react';
 import { useFirestore, useDoc, setDocument, useMemoFirebase, useUser, useCollection, addDocument, deleteDocument, updateDocument, useAuth, deleteAuthUser } from '@/firebase';
-import { doc, collection, serverTimestamp } from 'firebase/firestore';
+import { doc, collection, serverTimestamp, getDoc, getDocs, query, where, limit } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from '@/components/ui/dialog';
@@ -48,6 +48,7 @@ import { Badge } from '@/components/ui/badge';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { format, addDays, isAfter } from 'date-fns';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { useImpersonation } from '@/context/impersonation-context';
 
 type PaymentMethods = {
   cash: boolean;
@@ -100,7 +101,6 @@ type Plan = {
     productLimit: number;
     orderLimit: number;
     duration: 'monthly' | 'trial';
-    billingType?: 'monthly' | 'per_order';
 }
 
 type Waiter = {
@@ -113,12 +113,38 @@ type Waiter = {
   createdAt: any;
 };
 
+type Employee = {
+  id: string;
+  name: string;
+  email: string;
+  role: 'admin' | 'employee';
+  access: string[];
+  isActive: boolean;
+  companyId: string;
+};
+
+const employeeAccessOptions = [
+  { id: 'dashboard', label: 'Painel' },
+  { id: 'sales', label: 'PDV' },
+  { id: 'customers', label: 'Clientes' },
+  { id: 'orders', label: 'Pedidos' },
+  { id: 'reports', label: 'Relatórios' },
+  { id: 'receivables', label: 'Receber' },
+  { id: 'payables', label: 'Pagar' },
+  { id: 'comandas', label: 'Comandas' },
+  { id: 'products', label: 'Produtos' },
+  { id: 'coupons', label: 'Cupons' },
+  { id: 'couriers', label: 'Entregadores' },
+  { id: 'settings', label: 'Configurações' },
+];
+
 type CompanySettingsData = {
     id?: string;
     name?: string;
     phone?: string;
     cnpj?: string;
     themeColors?: string;
+    seoDescription?: string;
     address?: string;
     city?: string;
     state?: string;
@@ -134,12 +160,15 @@ type CompanySettingsData = {
     planId?: string;
     isActive?: boolean;
     subscriptionEndDate?: any;
-    mercadoPagoSubscriptionId?: string;
     trialUsed?: boolean;
     paymentMethods?: any;
     pixKey?: any;
     businessHours?: any;
     whatsappTemplates?: any;
+};
+
+type PlatformSettings = {
+    pixKey?: string;
 };
 
 const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?: boolean, trialEndDate?: Date, companyData?: CompanySettingsData }) => {
@@ -152,8 +181,11 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
     }, [firestore]);
     const { data: plans, isLoading: isLoadingPlans } = useCollection<Plan>(plansRef);
 
-    const [pixKey, setPixKey] = useState('');
-    const [isLoadingSettings, setIsLoadingSettings] = useState(true);
+    const platformSettingsRef = useMemoFirebase(() => {
+        if (!firestore) return null;
+        return doc(firestore, 'platform_settings', 'main');
+    }, [firestore]);
+    const { data: platformSettings, isLoading: isLoadingSettings } = useDoc<PlatformSettings>(platformSettingsRef);
 
     const [selectedPlan, setSelectedPlan] = useState<Plan | null>(null);
     const [showPixPayment, setShowPixPayment] = useState(false);
@@ -161,21 +193,9 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
     const { user } = useUser();
     const searchParams = useSearchParams();
     const router = useRouter();
-    const paymentId = searchParams.get('payment_id') || searchParams.get('collection_id');
-    const returnedFromSubscription = searchParams.get('subscription') === 'return';
+    const paymentId = searchParams.get('payment_id');
     const [isVerifying, setIsVerifying] = useState(!!paymentId);
     const [isCheckingOut, setIsCheckingOut] = useState(false);
-    const [isStartingSubscription, setIsStartingSubscription] = useState(false);
-
-    useEffect(() => {
-        let active = true;
-        fetch('/api/payments/public-settings', { cache: 'no-store' })
-            .then(async response => response.ok ? response.json() : null)
-            .then(data => { if (active) setPixKey(data?.pixKey || ''); })
-            .catch(() => { if (active) setPixKey(''); })
-            .finally(() => { if (active) setIsLoadingSettings(false); });
-        return () => { active = false; };
-    }, []);
 
     useEffect(() => {
         if (paymentId && user && isVerifying && firestore) {
@@ -187,11 +207,7 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
                 try {
                     const res = await fetch('/api/payments/verify', {
                         method: 'POST',
-                        headers: {
-                            'Content-Type': 'application/json',
-                            Authorization: `Bearer ${await user.getIdToken()}`,
-                        },
-                        body: JSON.stringify({ payment_id: paymentId })
+                        body: JSON.stringify({ payment_id: paymentId, companyId: user.uid })
                     });
                     const data = await res.json();
                     
@@ -226,31 +242,18 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
         }
     }, [paymentId, user, isVerifying, firestore, router, toast]);
 
-    useEffect(() => {
-        if (!returnedFromSubscription) return;
-        toast({
-            title: 'Retorno do Mercado Pago recebido',
-            description: 'A cobrança mensal será ativada após a confirmação do Mercado Pago. Você pode acompanhar a validade nesta tela.',
-            duration: 9000,
-        });
-        router.replace('/dashboard/settings');
-    }, [returnedFromSubscription, router, toast]);
-
     const handleCheckout = async () => {
         if (!selectedPlan || !user) return;
         setIsCheckingOut(true);
         try {
             const res = await fetch('/api/payments/checkout', {
                 method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${await user.getIdToken()}`,
-                },
-                body: JSON.stringify({ planId: selectedPlan.id })
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ planId: selectedPlan.id, companyId: user.uid })
             });
             const data = await res.json();
             if (data.init_point) {
-                window.location.assign(data.init_point);
+                window.location.href = data.init_point;
             } else {
                 toast({ variant: 'destructive', title: 'Erro ao gerar pagamento', description: data.error || 'Verifique as configurações do Mercado Pago no Admin.' });
                 setIsCheckingOut(false);
@@ -260,43 +263,14 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
             setIsCheckingOut(false);
         }
     };
-
-    const handleRecurringSubscription = async () => {
-        if (!selectedPlan || !user) return;
-        setIsStartingSubscription(true);
-        try {
-            const res = await fetch('/api/payments/subscription', {
-                method: 'POST',
-                headers: {
-                    'Content-Type': 'application/json',
-                    Authorization: `Bearer ${await user.getIdToken()}`,
-                },
-                body: JSON.stringify({ planId: selectedPlan.id }),
-            });
-            const data = await res.json();
-            if (data.init_point) {
-                window.location.assign(data.init_point);
-                return;
-            }
-            toast({
-                variant: 'destructive',
-                title: 'Não foi possível ativar a cobrança mensal',
-                description: data.error || 'Tente novamente ou escolha o pagamento avulso.',
-            });
-        } catch {
-            toast({ variant: 'destructive', title: 'Erro de conexão', description: 'Não foi possível falar com o Mercado Pago.' });
-        } finally {
-            setIsStartingSubscription(false);
-        }
-    };
     
     const handleSelectPlan = (plan: Plan) => {
         setSelectedPlan(plan);
     };
 
     const handleCopyPixKey = () => {
-        if (pixKey) {
-            navigator.clipboard.writeText(pixKey);
+        if (platformSettings?.pixKey) {
+            navigator.clipboard.writeText(platformSettings.pixKey);
             setPixCopied(true);
             toast({ title: "Chave PIX copiada!", description: "Cole no app do seu banco para realizar o pagamento." });
             setTimeout(() => setPixCopied(false), 3000);
@@ -354,7 +328,6 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {plans?.filter(plan => {
-                        if (plan.billingType === 'per_order') return false;
                         // Não mostrar planos de teste se já usou ou se o plano atual é pago
                         if (plan.duration === 'trial') {
                             return !companyData?.trialUsed && companyData?.planId === 'trial';
@@ -397,7 +370,7 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
             </div>
             <Card className="max-w-lg mx-auto shadow-xl">
                 <CardHeader>
-                    <CardTitle>Pagamento da assinatura</CardTitle>
+                    <CardTitle>Pagamento via PIX</CardTitle>
                     <CardDescription>Plano selecionado: <span className="font-bold text-primary">{selectedPlan.name}</span></CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -407,23 +380,13 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
                         <span className="text-3xl font-bold text-primary">R${selectedPlan.price.toFixed(2)}</span>
                     </div>
 
-                    {companyData?.mercadoPagoSubscriptionId && (
-                        <Alert className="border-amber-300 bg-amber-50">
-                            <AlertTriangle className="h-4 w-4 text-amber-600" />
-                            <AlertTitle className="text-amber-800">Cobrança mensal cadastrada</AlertTitle>
-                            <AlertDescription className="text-amber-800">
-                                Se escolher o pagamento avulso ou PIX, a cobrança recorrente existente continuará ativa. Cancele a assinatura na sua conta Mercado Pago para evitar uma nova cobrança automática.
-                            </AlertDescription>
-                        </Alert>
-                    )}
-
                     {!showPixPayment ? (
                         // Instrução inicial
                         <Alert className="bg-primary/5 border-primary/20">
                             <Send className="h-4 w-4 text-primary" />
-                                <AlertTitle className="text-primary font-bold">Escolha como pagar</AlertTitle>
+                            <AlertTitle className="text-primary font-bold">Pagamento via PIX</AlertTitle>
                             <AlertDescription className="text-muted-foreground">
-                                Você pode autorizar a cobrança mensal automática no Mercado Pago, pagar apenas esta mensalidade ou fazer um PIX manual.
+                                Clique em <strong>"Pagar Agora"</strong> para ver a chave PIX e as instruções de pagamento.
                             </AlertDescription>
                         </Alert>
                     ) : (
@@ -435,11 +398,11 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
                                     <CheckCircle className="h-5 w-5" />
                                     Chave PIX para Pagamento
                                 </div>
-                                {pixKey ? (
+                                {platformSettings?.pixKey ? (
                                     <div className="space-y-2">
                                         <div className="flex items-center gap-2 bg-white border border-green-300 rounded-lg px-3 py-2">
                                             <span className="flex-1 font-mono text-sm font-bold text-gray-800 break-all select-all">
-                                                {pixKey}
+                                                {platformSettings.pixKey}
                                             </span>
                                             <Button
                                                 type="button"
@@ -464,8 +427,8 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
                                 <AlertTriangle className="h-4 w-4 text-orange-600" />
                                 <AlertTitle className="text-orange-700 font-bold">⚠️ Importante: Envie o Comprovante!</AlertTitle>
                                 <AlertDescription className="text-orange-700 text-sm space-y-1">
-                                    <p>Após realizar o PIX, <strong>envie o comprovante</strong> para o suporte.</p>
-                                    <p className="mt-2 font-semibold">Este PIX é manual e a renovação depende da confirmação do pagamento pelo suporte.</p>
+                                    <p>Após realizar o pagamento via PIX, <strong>envie o comprovante</strong> para o nosso suporte para que seu sistema seja liberado.</p>
+                                    <p className="mt-2 font-semibold">Seu acesso será ativado manualmente após a confirmação do pagamento.</p>
                                 </AlertDescription>
                             </Alert>
 
@@ -485,24 +448,15 @@ const SubscriptionView = ({ isExpired, trialEndDate, companyData }: { isExpired?
                 </CardContent>
                 <CardFooter className="flex flex-col gap-3">
                     {!showPixPayment ? (
-                        <>
-                            <Button className="w-full text-lg h-12 gap-2" size="lg" onClick={handleRecurringSubscription} disabled={isStartingSubscription || isCheckingOut || isVerifying}>
-                                {isStartingSubscription ? 'Conectando ao Mercado Pago...' : 'Ativar cobrança mensal automática'}
-                            </Button>
-                            <p className="text-center text-xs text-muted-foreground">A cobrança recorrente começa após sua autorização no Mercado Pago.</p>
-                            <Button className="w-full" variant="outline" onClick={handleCheckout} disabled={isCheckingOut || isStartingSubscription || isVerifying}>
-                                {isCheckingOut ? 'Gerando pagamento...' : 'Pagar somente esta mensalidade'}
-                            </Button>
-                            <Button className="w-full" variant="ghost" onClick={handlePixPayment} disabled={isCheckingOut || isStartingSubscription || isVerifying}>
-                                Ver opção de PIX manual
-                            </Button>
-                        </>
+                        <Button className="w-full text-lg h-12 gap-2" size="lg" onClick={handlePixPayment}>
+                            Pagar Agora
+                        </Button>
                     ) : (
                         <Button className="w-full text-lg h-12 gap-2" size="lg" variant="outline" onClick={() => setShowPixPayment(false)}>
-                            Voltar às opções de pagamento
+                            Fechar instruções
                         </Button>
                     )}
-                    <Button variant="ghost" className="w-full" onClick={() => { setSelectedPlan(null); setShowPixPayment(false); }} disabled={isCheckingOut || isStartingSubscription || isVerifying}>Cancelar e voltar</Button>
+                    <Button variant="ghost" className="w-full" onClick={() => { setSelectedPlan(null); setShowPixPayment(false); }} disabled={isCheckingOut || isVerifying}>Cancelar e voltar</Button>
                 </CardFooter>
             </Card>
         </div>
@@ -515,6 +469,23 @@ export default function SettingsPage() {
   const { user, isUserLoading: isUserLoadingAuth } = useUser();
   const auth = useAuth();
   const router = useRouter();
+  const { isImpersonating, impersonatedCompanyId } = useImpersonation();
+  const directCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+  const ownSettingsMembershipRef = useMemoFirebase(() => firestore && user?.uid && !isImpersonating ? doc(firestore, `companies/${user.uid}/users/${user.uid}`) : null, [firestore, user?.uid, isImpersonating]);
+  const { data: ownSettingsMembership, isLoading: isLoadingOwnSettingsMembership } = useDoc<{ companyId?: string }>(ownSettingsMembershipRef);
+  const [linkedSettingsCompanyId, setLinkedSettingsCompanyId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!firestore || !user?.uid || isImpersonating || isLoadingOwnSettingsMembership || ownSettingsMembership) { setLinkedSettingsCompanyId(null); return; }
+    let cancelled = false;
+    getDocs(query(collection(firestore, 'companies'), where('ownerId', '==', user.uid), limit(10))).then(async results => {
+      for (const company of results.docs) {
+        const member = await getDoc(doc(firestore, 'companies', company.id, 'users', user.uid));
+        if (member.exists() && member.data().isActive !== false && !cancelled) { setLinkedSettingsCompanyId(company.id); return; }
+      }
+    }).catch(() => { if (!cancelled) setLinkedSettingsCompanyId(null); });
+    return () => { cancelled = true; };
+  }, [firestore, user?.uid, isImpersonating, isLoadingOwnSettingsMembership, ownSettingsMembership]);
+  const settingsCompanyId = directCompanyId === user?.uid && !ownSettingsMembership ? linkedSettingsCompanyId : directCompanyId;
 
   const [isZoneDialogOpen, setIsZoneDialogOpen] = useState(false);
   const [newNeighborhood, setNewNeighborhood] = useState('');
@@ -527,6 +498,13 @@ export default function SettingsPage() {
   const [waiterName, setWaiterName] = useState('');
   const [waiterPhone, setWaiterPhone] = useState('');
   const [waiterPin, setWaiterPin] = useState('');
+  const [isEmployeeDialogOpen, setIsEmployeeDialogOpen] = useState(false);
+  const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
+  const [employeeName, setEmployeeName] = useState('');
+  const [employeeEmail, setEmployeeEmail] = useState('');
+  const [employeePassword, setEmployeePassword] = useState('');
+  const [employeeRole, setEmployeeRole] = useState<'admin' | 'employee'>('employee');
+  const [employeeAccess, setEmployeeAccess] = useState<string[]>(['dashboard']);
 
   // Lógica para abrir na aba correta via URL
   const searchParams = useSearchParams();
@@ -541,24 +519,31 @@ export default function SettingsPage() {
 
   const companyRef = useMemoFirebase(() => {
       if (!firestore || !user) return null;
-      return doc(firestore, 'companies', user.uid)
-  }, [firestore, user]);
+      return doc(firestore, 'companies', settingsCompanyId || user.uid)
+  }, [firestore, user, settingsCompanyId]);
   
   const { data: companyData, isLoading: isLoadingCompany } = useDoc<CompanySettingsData>(companyRef);
 
   const deliveryZonesRef = useMemoFirebase(() => {
     if (!firestore || !user) return null;
-    return collection(firestore, 'companies', user.uid, 'deliveryZones');
-  }, [firestore, user]);
+    return collection(firestore, 'companies', settingsCompanyId || user.uid, 'deliveryZones');
+  }, [firestore, user, settingsCompanyId]);
 
   const { data: deliveryZones, isLoading: isLoadingZones } = useCollection<DeliveryZone>(deliveryZonesRef);
 
   const waitersRef = useMemoFirebase(() => {
     if (!firestore || !user) return null;
-    return collection(firestore, 'companies', user.uid, 'waiters');
-  }, [firestore, user]);
+    return collection(firestore, 'companies', settingsCompanyId || user.uid, 'waiters');
+  }, [firestore, user, settingsCompanyId]);
 
   const { data: waiters, isLoading: isLoadingWaiters } = useCollection<Waiter>(waitersRef);
+
+  const employeesRef = useMemoFirebase(() => {
+    if (!firestore || !settingsCompanyId) return null;
+    return doc(firestore, 'companies', settingsCompanyId);
+  }, [firestore, settingsCompanyId]);
+  const { data: employeesCompany, isLoading: isLoadingEmployees } = useDoc<{ employees?: Record<string, Employee> }>(employeesRef);
+  const employees = Object.values(employeesCompany?.employees || {});
   
   const planRef = useMemoFirebase(() => {
     if (!firestore || !companyData?.planId || companyData.planId === 'trial') return null;
@@ -568,6 +553,7 @@ export default function SettingsPage() {
   const { data: planData, isLoading: isLoadingPlan } = useDoc<Plan>(planRef);
 
   const [storeName, setStoreName] = useState('');
+  const [seoDescription, setSeoDescription] = useState('');
   const [address, setAddress] = useState('');
   const [phone, setPhone] = useState('');
   const [cnpj, setCnpj] = useState('');
@@ -614,6 +600,7 @@ export default function SettingsPage() {
   useEffect(() => {
     if (companyData) {
       setStoreName(companyData.name || '');
+      setSeoDescription(companyData.seoDescription || '');
       setAddress(companyData.address || '');
       setPhone(companyData.phone || '');
       setCnpj(companyData.cnpj || '');
@@ -682,7 +669,7 @@ export default function SettingsPage() {
   };
 
   const handleSaveChanges = async () => {
-    if (!companyRef || !user) return;
+    if (!companyRef || !user || !settingsCompanyId) return;
     setIsSaving(true);
 
     try {
@@ -727,6 +714,7 @@ export default function SettingsPage() {
         const updatedData = {
             name: storeName,
             cnpj: cnpj.trim(),
+            seoDescription: seoDescription.trim(),
             address: address.trim(),
             city: city.trim(),
             state: state.trim().toUpperCase(),
@@ -844,7 +832,7 @@ export default function SettingsPage() {
   };
 
   const handleAddZone = () => {
-    if (!deliveryZonesRef || !newNeighborhood || !newFee || !newTime || !user) {
+    if (!deliveryZonesRef || !newNeighborhood || !newFee || !newTime || !user || !settingsCompanyId) {
       toast({
         variant: 'destructive',
         title: 'Erro',
@@ -854,7 +842,7 @@ export default function SettingsPage() {
     }
 
     if (editingZoneId) {
-      const zoneRef = doc(firestore, 'companies', user.uid, 'deliveryZones', editingZoneId);
+      const zoneRef = doc(firestore, 'companies', settingsCompanyId, 'deliveryZones', editingZoneId);
       updateDocument(zoneRef, {
         neighborhood: newNeighborhood,
         deliveryFee: parseFloat(newFee),
@@ -873,7 +861,7 @@ export default function SettingsPage() {
         deliveryFee: parseFloat(newFee),
         deliveryTime: parseInt(newTime, 10),
         isActive: true,
-        companyId: user.uid,
+        companyId: settingsCompanyId,
       };
 
       addDocument(deliveryZonesRef, newZone).then(() => {
@@ -890,21 +878,21 @@ export default function SettingsPage() {
   };
   
   const handleDeleteZone = (zoneId: string) => {
-    if (!firestore || !user) return;
-    const zoneRef = doc(firestore, 'companies', user.uid, 'deliveryZones', zoneId);
+    if (!firestore || !user || !settingsCompanyId) return;
+    const zoneRef = doc(firestore, 'companies', settingsCompanyId, 'deliveryZones', zoneId);
     deleteDocument(zoneRef);
   };
 
   const handleZoneIsActiveChange = (zone: DeliveryZone, isActive: boolean) => {
-    if (!firestore || !user) return;
-    const zoneRef = doc(firestore, 'companies', user.uid, 'deliveryZones', zone.id);
+    if (!firestore || !user || !settingsCompanyId) return;
+    const zoneRef = doc(firestore, 'companies', settingsCompanyId, 'deliveryZones', zone.id);
     updateDocument(zoneRef, { isActive });
   }
 
   const handleSaveMessages = () => {
     if (!companyRef || !user) return;
     const whatsappTemplatesString = JSON.stringify(whatsappTemplates);
-    setDocument(companyRef, { whatsappTemplates: whatsappTemplatesString, ownerId: user.uid }, { merge: true }).then(() => {
+    setDocument(companyRef, { whatsappTemplates: whatsappTemplatesString, ...(settingsCompanyId === user.uid ? { ownerId: user.uid } : {}) }, { merge: true }).then(() => {
         toast({
             title: 'Mensagens Salvas!',
             description: 'Seus modelos de WhatsApp foram atualizados.',
@@ -927,7 +915,7 @@ export default function SettingsPage() {
   };
 
   const handleSaveWaiter = () => {
-    if (!waitersRef || !user) return;
+    if (!waitersRef || !user || !settingsCompanyId) return;
     
     if (!waiterName.trim() || !waiterPin.trim()) {
       toast({
@@ -952,12 +940,12 @@ export default function SettingsPage() {
       phone: waiterPhone.trim() || undefined,
       pin: waiterPin.trim(),
       isActive: true,
-      companyId: user.uid,
+      companyId: settingsCompanyId,
       createdAt: serverTimestamp(),
     };
 
     if (editingWaiter) {
-      const waiterDocRef = doc(firestore!, 'companies', user.uid, 'waiters', editingWaiter.id);
+      const waiterDocRef = doc(firestore!, 'companies', settingsCompanyId, 'waiters', editingWaiter.id);
       updateDocument(waiterDocRef, waiterData).then(() => {
         toast({
           title: 'Garçom Atualizado!',
@@ -978,8 +966,8 @@ export default function SettingsPage() {
   };
 
   const handleDeleteWaiter = (waiterId: string, waiterName: string) => {
-    if (!firestore || !user) return;
-    const waiterDocRef = doc(firestore, 'companies', user.uid, 'waiters', waiterId);
+    if (!firestore || !user || !settingsCompanyId) return;
+    const waiterDocRef = doc(firestore, 'companies', settingsCompanyId, 'waiters', waiterId);
     deleteDocument(waiterDocRef).then(() => {
       toast({
         title: 'Garçom Excluído',
@@ -990,12 +978,103 @@ export default function SettingsPage() {
   };
 
   const handleToggleWaiterStatus = (waiter: Waiter) => {
-    if (!firestore || !user) return;
-    const waiterDocRef = doc(firestore, 'companies', user.uid, 'waiters', waiter.id);
+    if (!firestore || !user || !settingsCompanyId) return;
+    const waiterDocRef = doc(firestore, 'companies', settingsCompanyId, 'waiters', waiter.id);
     updateDocument(waiterDocRef, { isActive: !waiter.isActive });
   };
 
-  const isLoading = isUserLoadingAuth || isLoadingCompany || isLoadingZones || isLoadingPlan || isLoadingWaiters;
+  const handleOpenEmployeeDialog = (employee: Employee | null = null) => {
+    setEditingEmployee(employee);
+    setEmployeeName(employee?.name || '');
+    setEmployeeEmail(employee?.email || '');
+    setEmployeePassword('');
+    setEmployeeRole(employee?.role === 'admin' ? 'admin' : 'employee');
+    setEmployeeAccess(employee?.access || ['dashboard']);
+    setIsEmployeeDialogOpen(true);
+  };
+
+  const handleSaveEmployee = async () => {
+    if (!firestore || !user || !settingsCompanyId) return;
+    const email = employeeEmail.trim().toLowerCase();
+    if (!employeeName.trim() || !email) {
+      toast({ title: 'Preencha os dados', description: 'Nome e e-mail são obrigatórios.', variant: 'destructive' });
+      return;
+    }
+    if (!editingEmployee && employeePassword.length < 8) {
+      toast({ title: 'Senha muito curta', description: 'Defina uma senha inicial com pelo menos 8 caracteres.', variant: 'destructive' });
+      return;
+    }
+    if (!/^\S+@\S+\.\S+$/.test(email)) {
+      toast({ title: 'E-mail inválido', description: 'Informe um endereço de e-mail válido.', variant: 'destructive' });
+      return;
+    }
+    if (!employeeAccess.length) {
+      toast({ title: 'Selecione o acesso', description: 'Libere ao menos uma área para o funcionário.', variant: 'destructive' });
+      return;
+    }
+    const existing = employees?.find(item => item.email?.toLowerCase() === email && item.id !== editingEmployee?.id);
+    if (existing) {
+      toast({ title: 'E-mail já cadastrado', description: 'Este e-mail já está vinculado à empresa.', variant: 'destructive' });
+      return;
+    }
+    const employeeData = {
+      name: employeeName.trim(), email, role: employeeRole,
+      access: employeeRole === 'admin' ? employeeAccessOptions.map(option => option.id) : employeeAccess,
+      isActive: editingEmployee?.isActive ?? true, companyId: settingsCompanyId,
+    };
+    try {
+      if (editingEmployee) {
+        const idToken = await user.getIdToken();
+        const response = await fetch('/api/company-employees', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ ...employeeData, employeeId: editingEmployee.id }),
+        });
+        const responseData = await response.json();
+        if (!response.ok) throw new Error(responseData.error || 'Não foi possível atualizar o funcionário.');
+      } else {
+        const idToken = await user.getIdToken();
+        const response = await fetch('/api/company-employees', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${idToken}` },
+          body: JSON.stringify({ companyId: settingsCompanyId, name: employeeData.name, email, password: employeePassword, role: employeeData.role, access: employeeData.access }),
+        });
+        const responseData = await response.json();
+        if (!response.ok) throw new Error(responseData.error || 'Não foi possível criar o funcionário.');
+      }
+      toast({ title: editingEmployee ? 'Funcionário atualizado' : 'Funcionário cadastrado', description: `${employeeName.trim()} foi salvo com sucesso.` });
+      setIsEmployeeDialogOpen(false);
+    } catch (error) {
+      toast({ title: 'Não foi possível salvar', description: error instanceof Error ? error.message : 'Verifique suas permissões e tente novamente.', variant: 'destructive' });
+    }
+  };
+
+  const handleDeleteEmployee = async (employee: Employee) => {
+    if (!firestore || !user || !settingsCompanyId) return;
+    try {
+      await fetch('/api/company-employees', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
+        body: JSON.stringify({ companyId: settingsCompanyId, employeeId: employee.id }),
+      }).then(async response => { if (!response.ok) throw new Error((await response.json()).error || 'Não foi possível remover.'); });
+      toast({ title: 'Funcionário removido', description: `${employee.name || employee.email} perdeu o vínculo com a empresa.` });
+    } catch (error) {
+      toast({ title: 'Não foi possível remover', description: error instanceof Error ? error.message : 'Tente novamente.', variant: 'destructive' });
+    }
+  };
+
+  const handleToggleEmployeeStatus = async (employee: Employee) => {
+    if (!firestore || !user || !settingsCompanyId) return;
+    const nextActive = employee.isActive === false;
+    const response = await fetch('/api/company-employees', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${await user.getIdToken()}` },
+      body: JSON.stringify({ companyId: settingsCompanyId, employeeId: employee.id, isActive: nextActive }),
+    });
+    if (!response.ok) toast({ title: 'Não foi possível alterar o acesso', description: (await response.json()).error || 'Tente novamente.', variant: 'destructive' });
+  };
+
+  const isLoading = isUserLoadingAuth || isLoadingCompany || isLoadingZones || isLoadingPlan || isLoadingWaiters || isLoadingEmployees;
 
   const weekDays: { key: keyof BusinessHours; label: string }[] = [
     { key: 'monday', label: 'Segunda-feira' },
@@ -1033,6 +1112,7 @@ export default function SettingsPage() {
 
           <TabsTrigger value="notifications">Mensagens</TabsTrigger>
           <TabsTrigger value="waiters">Garçons</TabsTrigger>
+          <TabsTrigger value="employees">Funcionários</TabsTrigger>
           <TabsTrigger value="subscription">Assinatura</TabsTrigger>
         </TabsList>
 
@@ -1425,6 +1505,62 @@ export default function SettingsPage() {
           </Dialog>
         </TabsContent>
 
+        <TabsContent value="employees">
+          <Dialog open={isEmployeeDialogOpen} onOpenChange={(open) => { setIsEmployeeDialogOpen(open); if (!open) setEditingEmployee(null); }}>
+            <Card>
+              <CardHeader>
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <CardTitle>Funcionários e limites de acesso</CardTitle>
+                    <CardDescription>Cadastre membros da equipe e escolha as áreas disponíveis para cada conta.</CardDescription>
+                  </div>
+                  <Button size="sm" className="gap-2" onClick={() => handleOpenEmployeeDialog()}>
+                    <PlusCircle className="h-4 w-4" /> Cadastrar funcionário
+                  </Button>
+                </div>
+              </CardHeader>
+              <CardContent>
+                <Alert className="mb-4">
+                  <UserRound className="h-4 w-4" />
+                  <AlertTitle>Acesso pela conta do funcionário</AlertTitle>
+              <AlertDescription>Cadastre o e-mail e defina uma senha inicial. Depois, o funcionário poderá entrar com esses dados.</AlertDescription>
+                </Alert>
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader><TableRow><TableHead>Funcionário</TableHead><TableHead>Perfil</TableHead><TableHead>Áreas liberadas</TableHead><TableHead>Status</TableHead><TableHead className="text-right">Ações</TableHead></TableRow></TableHeader>
+                    <TableBody>
+                      {employees?.filter(employee => employee.id !== user?.uid).map(employee => (
+                        <TableRow key={employee.id}>
+                          <TableCell><div className="font-medium">{employee.name || 'Sem nome'}</div><div className="text-xs text-muted-foreground">{employee.email}</div></TableCell>
+                          <TableCell>{employee.role === 'admin' ? 'Administrador' : 'Funcionário'}</TableCell>
+                          <TableCell className="max-w-xs text-xs text-muted-foreground">{employee.role === 'admin' ? 'Todas as áreas' : (employee.access || []).map(id => employeeAccessOptions.find(option => option.id === id)?.label).filter(Boolean).join(', ') || 'Nenhuma área'}</TableCell>
+                          <TableCell><Switch checked={employee.isActive !== false} onCheckedChange={() => handleToggleEmployeeStatus(employee)} aria-label={`Ativar ${employee.name}`} /></TableCell>
+                          <TableCell className="text-right whitespace-nowrap">
+                            <Button variant="ghost" size="icon" onClick={() => handleOpenEmployeeDialog(employee)} aria-label={`Editar ${employee.name}`}><Edit className="h-4 w-4 text-primary" /></Button>
+                            <Button variant="ghost" size="icon" onClick={() => handleDeleteEmployee(employee)} aria-label={`Remover ${employee.name}`}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                      {!isLoadingEmployees && !employees?.some(employee => employee.id !== user?.uid) && <TableRow><TableCell colSpan={5} className="py-8 text-center text-muted-foreground">Nenhum funcionário cadastrado.</TableCell></TableRow>}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+            <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
+              <DialogHeader><DialogTitle>{editingEmployee ? 'Editar funcionário' : 'Cadastrar funcionário'}</DialogTitle><DialogDescription>Informe os dados, crie a senha inicial e escolha quais áreas do sistema a conta pode acessar.</DialogDescription></DialogHeader>
+              <div className="grid gap-4 py-2">
+                <div className="space-y-2"><Label htmlFor="employee-name">Nome completo</Label><Input id="employee-name" value={employeeName} onChange={event => setEmployeeName(event.target.value)} placeholder="Ex.: Maria Silva" /></div>
+                <div className="space-y-2"><Label htmlFor="employee-email">E-mail da conta DeliveryHub</Label><Input id="employee-email" type="email" value={employeeEmail} onChange={event => setEmployeeEmail(event.target.value)} placeholder="maria@empresa.com" /></div>
+                {!editingEmployee && <div className="space-y-2"><Label htmlFor="employee-password">Senha inicial</Label><Input id="employee-password" type="password" autoComplete="new-password" value={employeePassword} onChange={event => setEmployeePassword(event.target.value)} placeholder="Mínimo 8 caracteres" /><p className="text-xs text-muted-foreground">Compartilhe a senha inicial com o funcionário para que ele possa entrar.</p></div>}
+                <div className="flex items-center justify-between rounded-lg border p-3"><div><Label htmlFor="employee-admin">Administrador</Label><p className="text-xs text-muted-foreground">Libera todas as áreas do painel.</p></div><Switch id="employee-admin" checked={employeeRole === 'admin'} onCheckedChange={checked => setEmployeeRole(checked ? 'admin' : 'employee')} /></div>
+                <div className="space-y-2"><Label>Limite de acesso</Label><div className="grid grid-cols-2 gap-2 rounded-lg border p-3">{employeeAccessOptions.map(option => <label key={option.id} className="flex items-center gap-2 text-sm"><Checkbox checked={employeeRole === 'admin' || employeeAccess.includes(option.id)} disabled={employeeRole === 'admin'} onCheckedChange={checked => setEmployeeAccess(current => checked ? [...new Set([...current, option.id])] : current.filter(id => id !== option.id))} />{option.label}</label>)}</div></div>
+              </div>
+              <DialogFooter><Button onClick={handleSaveEmployee}>{editingEmployee ? 'Salvar alterações' : 'Cadastrar funcionário'}</Button></DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </TabsContent>
+
         <TabsContent value="subscription">
              <Card>
                 <CardHeader>
@@ -1452,15 +1588,6 @@ export default function SettingsPage() {
                             Seu acesso está liberado. Quando sua assinatura estiver próxima do fim, novas opções de renovação aparecerão aqui.
                         </AlertDescription>
                     </Alert>
-                    {companyData?.mercadoPagoSubscriptionId && (
-                        <Alert className="border-amber-300 bg-amber-50">
-                            <AlertTriangle className="h-4 w-4 text-amber-600" />
-                            <AlertTitle className="text-amber-800">Cobrança mensal cadastrada</AlertTitle>
-                            <AlertDescription className="text-amber-800">
-                                O pagamento avulso ou o PIX manual não cancelam a cobrança recorrente já autorizada. Gerencie ou cancele a renovação automática na sua conta Mercado Pago para evitar uma próxima cobrança.
-                            </AlertDescription>
-                        </Alert>
-                    )}
                 </CardContent>
                 <CardFooter>
                     <p className="text-xs text-muted-foreground">Fale com o suporte para mudanças de plano.</p>

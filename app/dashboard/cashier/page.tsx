@@ -3,6 +3,7 @@
 import React, { useState, useMemo } from 'react';
 import { useUser, useFirestore, useCollection, useMemoFirebase, addDocument, updateDocument, useDoc } from '@/firebase';
 import { useImpersonation } from '@/context/impersonation-context';
+import { useDashboardCompany } from '../layout';
 import { collection, doc, query, where, orderBy, type Timestamp, serverTimestamp, limit } from 'firebase/firestore';
 import { isWithinInterval, format, startOfDay, endOfDay, subDays } from 'date-fns';
 import { DateRange } from 'react-day-picker';
@@ -78,11 +79,12 @@ export default function CashierPage() {
   const firestore = useFirestore();
   const { toast } = useToast();
   const { isImpersonating, impersonatedCompanyId } = useImpersonation();
-  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+  const { companyId: linkedCompanyId } = useDashboardCompany();
+  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (linkedCompanyId || user?.uid);
 
   const [isOpening, setIsOpening] = useState(false);
   const [openingBalance, setOpeningBalance] = useState('0');
-  
+
   const [isAddingTransaction, setIsAddingTransaction] = useState(false);
   const [transactionType, setTransactionType] = useState<'withdrawal' | 'deposit'>('withdrawal');
   const [transactionAmount, setTransactionAmount] = useState('');
@@ -144,7 +146,7 @@ export default function CashierPage() {
   const transactionsRef = useMemoFirebase(() => {
     if (!firestore || !effectiveCompanyId) return null;
     let collRef = collection(firestore, `companies/${effectiveCompanyId}/cashier_transactions`);
-    
+
     // Se estivermos vendo apenas a sessão atual, filtramos pelo ID dela
     if (activePreset === 'session') {
        if (!currentSession?.id) return null;
@@ -162,13 +164,13 @@ export default function CashierPage() {
 
   const transactions = useMemo(() => {
     if (!rawTransactions) return null;
-    
+
     let filtered = rawTransactions;
 
     if (activePreset !== 'session' && dateRange?.from) {
       const from = startOfDay(dateRange.from).getTime();
       const to = (dateRange.to ? endOfDay(dateRange.to) : endOfDay(dateRange.from)).getTime();
-      
+
       filtered = rawTransactions.filter(t => {
         const time = t.timestamp?.toMillis?.() || 0;
         return time >= from && time <= to;
@@ -210,14 +212,14 @@ export default function CashierPage() {
 
   const salesByPaymentMethod = useMemo(() => {
     if (!rawOrders) return { cash: 0, pix: 0, credit: 0, debit: 0 };
-    
+
     let start: Date;
     let end: Date;
 
     if (activePreset === 'session' && currentSession) {
       // Defensive check for pending server timestamps
       if (!currentSession.openedAt) return { cash: 0, pix: 0, credit: 0, debit: 0 };
-      
+
       start = currentSession.openedAt.toDate();
       end = currentSession.closedAt?.toDate?.() || new Date();
     } else if (dateRange?.from) {
@@ -229,7 +231,7 @@ export default function CashierPage() {
 
     const sessionOrders = rawOrders.filter(order => {
       if (order.status === 'Cancelado') return false;
-      
+
       // 1. Priority: Direct Session ID match OR Transaction Cross-Reference
       if (activePreset === 'session' && currentSession?.id) {
         if ((order as any).sessionId === currentSession.id || sessionOrderIds.has(order.id)) {
@@ -256,16 +258,19 @@ export default function CashierPage() {
       return isWithinInterval(date, { start, end });
     });
 
-    // Session-linked orders already supply their payment breakdown. Adding sale
-    // transactions here would count the same payment twice. Only manual drawer
-    // movements belong on top of the order totals.
     const result = parseSalesByPaymentMethod(sessionOrders);
+
+    // Inclui pagamentos de fiado (deposits) e subtrai saídas (withdrawals) no breakdown por método
     if (transactions) {
         transactions.forEach(t => {
             const val = Number(t.amount) || 0;
             const cat = categorizePayment(t.paymentMethod || 'Dinheiro') || 'others';
-            if (t.type === 'deposit') result[cat] += val;
-            if (t.type === 'withdrawal') result[cat] -= val;
+
+            if (t.type === 'deposit') {
+                result[cat] += val;
+            } else if (t.type === 'withdrawal') {
+                result[cat] -= val;
+            }
         });
     }
 
@@ -277,7 +282,7 @@ export default function CashierPage() {
     if (Array.isArray(salesByPaymentMethod)) {
       return (salesByPaymentMethod as any[]).reduce((sum, item) => sum + (item.value || 0), 0);
     }
-    
+
     // Caso venha como Objeto (formato novo/caixa)
     const s = salesByPaymentMethod as any;
     return (s.cash || 0) + (s.pix || 0) + (s.credit || 0) + (s.debit || 0) + (s.crediario || 0);
@@ -321,13 +326,13 @@ export default function CashierPage() {
         <body>
           <h2>Fechamento de Caixa</h2>
           <div class="meta">Período: ${startStr} - ${endStr}</div>
-          
+
           <div class="item"><span>Dinheiro</span> <span>${formatCurrency(salesByPaymentMethod.cash)}</span></div>
           <div class="item"><span>PIX</span> <span>${formatCurrency(salesByPaymentMethod.pix)}</span></div>
           <div class="item"><span>Cartão de Crédito</span> <span>${formatCurrency(salesByPaymentMethod.credit)}</span></div>
           <div class="item"><span>Cartão de Débito</span> <span>${formatCurrency(salesByPaymentMethod.debit)}</span></div>
           <div class="item"><span>Crediário</span> <span>${formatCurrency((salesByPaymentMethod as any).crediario || 0)}</span></div>
-          
+
           <div class="total"><span>Total</span> <span>${formatCurrency(sessionTotalSales)}</span></div>
 
           <script>
@@ -337,7 +342,7 @@ export default function CashierPage() {
         </body>
       </html>
     `;
-    
+
     const printWindow = window.open('', '_blank');
     if (printWindow) {
       printWindow.document.write(printHtml);
@@ -352,9 +357,9 @@ export default function CashierPage() {
     }
 
     let title = "Relatório de Movimentações";
-    let periodInfo = activePreset === 'session' && currentSession?.openedAt 
+    let periodInfo = activePreset === 'session' && currentSession?.openedAt
       ? `Sessão Iniciada: ${format(currentSession.openedAt.toDate(), "dd/MM/yyyy HH:mm")}`
-      : dateRange?.from 
+      : dateRange?.from
         ? `Período: ${format(dateRange.from, "dd/MM/yyyy")} a ${dateRange.to ? format(dateRange.to, "dd/MM/yyyy") : format(dateRange.from, "dd/MM/yyyy")}`
         : 'Todas as movimentações';
 
@@ -366,7 +371,7 @@ export default function CashierPage() {
       const sign = t.type === 'withdrawal' ? '-' : '+';
       const timeStr = t.timestamp?.toDate ? format(t.timestamp.toDate(), 'HH:mm') : '--:--';
       const dateStr = t.timestamp?.toDate ? format(t.timestamp.toDate(), 'dd/MM/yyyy') : '--/--/----';
-      
+
       return `
         <tr>
           <td>${dateStr} ${timeStr}</td>
@@ -395,7 +400,7 @@ export default function CashierPage() {
         <body>
           <h2>${title}</h2>
           <div class="meta">${periodInfo}</div>
-          
+
           <table>
             <thead>
               <tr>
@@ -423,7 +428,7 @@ export default function CashierPage() {
         </body>
       </html>
     `;
-    
+
     const printWindow = window.open('', '_blank');
     if (printWindow) {
       printWindow.document.write(printHtml);
@@ -435,7 +440,7 @@ export default function CashierPage() {
   const historyRef = useMemoFirebase(() => {
     if (!firestore || !user?.uid) return null;
     return query(
-      collection(firestore, `companies/${user.uid}/cashier_sessions`),
+      collection(firestore, `companies/${effectiveCompanyId}/cashier_sessions`),
       where('status', '==', 'closed'),
       limit(10)
     );
@@ -459,7 +464,7 @@ export default function CashierPage() {
   const stats = useMemo(() => {
     const opening = currentSession?.openingBalance || 0;
     if (!transactions) return { withdrawals: 0, deposits: 0, sales: 0, current: opening };
-    
+
     let withdrawals = 0;
     let deposits = 0;
     let sales = 0;
@@ -473,15 +478,15 @@ export default function CashierPage() {
 
     const current = calculateCashDrawerBalance(opening, transactions);
 
-    const result = { 
-      withdrawals: Number(withdrawals.toFixed(2)), 
-      deposits: Number(deposits.toFixed(2)), 
-      sales: Number(sales.toFixed(2)), 
-      current: Number(current.toFixed(2)) 
+    const result = {
+      withdrawals: Number(withdrawals.toFixed(2)),
+      deposits: Number(deposits.toFixed(2)),
+      sales: Number(sales.toFixed(2)),
+      current: Number(current.toFixed(2))
     };
 
-    console.log('Cashier State:', { 
-      sessionId: currentSession?.id, 
+    console.log('Cashier State:', {
+      sessionId: currentSession?.id,
       transactionsCount: transactions?.length,
       stats: result
     });
@@ -495,7 +500,7 @@ export default function CashierPage() {
     try {
       const balance = parseFloat(openingBalance) || 0;
       const sessionRef = collection(firestore, `companies/${effectiveCompanyId}/cashier_sessions`);
-      
+
       const sessionData = {
         status: 'open',
         openedAt: serverTimestamp(),
@@ -550,9 +555,9 @@ export default function CashierPage() {
         });
       }
 
-      toast({ 
-        title: transactionType === 'withdrawal' ? 'Saída Registrada' : 'Entrada Registrada', 
-        description: `Valor: R$ ${amount.toFixed(2)}` 
+      toast({
+        title: transactionType === 'withdrawal' ? 'Saída Registrada' : 'Entrada Registrada',
+        description: `Valor: R$ ${amount.toFixed(2)}`
       });
       setIsAddingTransaction(false);
       setTransactionAmount('');
@@ -572,7 +577,7 @@ export default function CashierPage() {
     try {
       const actual = Math.round(Number(closingActual) * 100) / 100;
       const sessDocRef = doc(firestore, `companies/${effectiveCompanyId}/cashier_sessions`, currentSession.id);
-      
+
       await updateDocument(sessDocRef, {
         status: 'closed',
         closedAt: serverTimestamp(),
@@ -620,8 +625,8 @@ export default function CashierPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2 bg-muted/30 p-1.5 rounded-xl border shadow-sm">
-          <Button 
-            variant={activePreset === 'session' ? 'default' : 'ghost'} 
+          <Button
+            variant={activePreset === 'session' ? 'default' : 'ghost'}
             size="sm"
             onClick={() => handlePresetChange('session')}
             className={cn("h-9 px-4 rounded-lg transition-all", activePreset === 'session' && "shadow-sm")}
@@ -629,16 +634,16 @@ export default function CashierPage() {
             Sessão Atual
           </Button>
           <Separator orientation="vertical" className="h-4 mx-1" />
-          <Button 
-            variant={activePreset === 'today' ? 'default' : 'ghost'} 
+          <Button
+            variant={activePreset === 'today' ? 'default' : 'ghost'}
             size="sm"
             onClick={() => handlePresetChange('today')}
             className={cn("h-9 px-4 rounded-lg", activePreset === 'today' && "shadow-sm")}
           >
             Hoje
           </Button>
-          <Button 
-            variant={activePreset === 'yesterday' ? 'default' : 'ghost'} 
+          <Button
+            variant={activePreset === 'yesterday' ? 'default' : 'ghost'}
             size="sm"
             onClick={() => handlePresetChange('yesterday')}
             className={cn("h-9 px-4 rounded-lg", activePreset === 'yesterday' && "shadow-sm")}
@@ -650,11 +655,11 @@ export default function CashierPage() {
             <div className="flex items-center gap-2">
                 <div className="flex flex-col gap-1">
                     <Label htmlFor="start" className="text-[10px] uppercase font-bold text-muted-foreground px-1">Início</Label>
-                    <Input 
-                        id="start" 
-                        type="date" 
-                        className="h-9 w-36 bg-background text-sm" 
-                        value={dateRange?.from ? format(dateRange.from, 'yyyy-MM-dd') : ''} 
+                    <Input
+                        id="start"
+                        type="date"
+                        className="h-9 w-36 bg-background text-sm"
+                        value={dateRange?.from ? format(dateRange.from, 'yyyy-MM-dd') : ''}
                         onChange={e => {
                             const val = e.target.value;
                             if (val) {
@@ -664,17 +669,17 @@ export default function CashierPage() {
                                 setDateRange(prev => ({ ...prev, from: undefined }));
                             }
                             setActivePreset(null);
-                        }} 
+                        }}
                     />
                 </div>
                 <CalendarIcon className="h-4 w-4 text-muted-foreground mt-4" />
                 <div className="flex flex-col gap-1">
                     <Label htmlFor="end" className="text-[10px] uppercase font-bold text-muted-foreground px-1">Fim</Label>
-                    <Input 
-                        id="end" 
-                        type="date" 
-                        className="h-9 w-36 bg-background text-sm" 
-                        value={dateRange?.to ? format(dateRange.to, 'yyyy-MM-dd') : ''} 
+                    <Input
+                        id="end"
+                        type="date"
+                        className="h-9 w-36 bg-background text-sm"
+                        value={dateRange?.to ? format(dateRange.to, 'yyyy-MM-dd') : ''}
                         onChange={e => {
                             const val = e.target.value;
                             if (val) {
@@ -684,16 +689,16 @@ export default function CashierPage() {
                                 setDateRange(prev => ({ from: prev?.from, to: undefined }));
                             }
                             setActivePreset(null);
-                        }} 
+                        }}
                     />
                 </div>
             </div>
           </Card>
 
           {(dateRange || activePreset !== 'session') && (
-            <Button 
-              variant="ghost" 
-              size="icon" 
+            <Button
+              variant="ghost"
+              size="icon"
               onClick={() => handlePresetChange('session')}
               className="h-9 w-9 text-destructive hover:text-destructive hover:bg-destructive/10 rounded-lg"
               title="Limpar Filtro"
@@ -721,12 +726,12 @@ export default function CashierPage() {
               <Label htmlFor="openingBalance">Troco Inicial (Fundo de Caixa)</Label>
               <div className="relative">
                 <span className="absolute left-3 top-2.5 text-muted-foreground text-sm">R$</span>
-                <Input 
-                  id="openingBalance" 
-                  type="number" 
+                <Input
+                  id="openingBalance"
+                  type="number"
                   className="pl-9 text-lg"
-                  value={openingBalance} 
-                  onChange={(e) => setOpeningBalance(e.target.value)} 
+                  value={openingBalance}
+                  onChange={(e) => setOpeningBalance(e.target.value)}
                   placeholder="0.00"
                 />
               </div>
@@ -882,12 +887,12 @@ export default function CashierPage() {
                     <CardTitle className="flex items-center gap-2 text-lg"><Plus className="h-5 w-5 text-muted-foreground" /> Movimentações</CardTitle>
                     <CardDescription>Entradas, saídas e vendas detalhadas.</CardDescription>
                   </div>
-                  
+
                   <div className="flex flex-wrap items-center gap-2">
                     <Button variant="outline" size="sm" className="h-9" onClick={handlePrintTransactions} disabled={!transactions || transactions.length === 0}>
                       <Printer className="mr-2 h-4 w-4" /> Imprimir
                     </Button>
-                    
+
                     {activePreset === 'session' && currentSession && (
                       <div className="flex gap-2">
                     <Dialog open={isAddingTransaction} onOpenChange={setIsAddingTransaction}>
@@ -901,16 +906,16 @@ export default function CashierPage() {
                             </DialogHeader>
                             <div className="grid gap-6 py-4">
                                 <div className="flex gap-2 p-1 bg-muted rounded-lg shadow-inner">
-                                <Button 
-                                    className="flex-1 rounded-md" 
+                                <Button
+                                    className="flex-1 rounded-md"
                                     size="sm"
-                                    variant={transactionType === 'withdrawal' ? 'default' : 'ghost'} 
+                                    variant={transactionType === 'withdrawal' ? 'default' : 'ghost'}
                                     onClick={() => setTransactionType('withdrawal')}
                                 >Sangria (Saída)</Button>
-                                <Button 
-                                    className="flex-1 rounded-md" 
+                                <Button
+                                    className="flex-1 rounded-md"
                                     size="sm"
-                                    variant={transactionType === 'deposit' ? 'default' : 'ghost'} 
+                                    variant={transactionType === 'deposit' ? 'default' : 'ghost'}
                                     onClick={() => setTransactionType('deposit')}
                                 >Reforço (Entrada)</Button>
                                 </div>
@@ -918,12 +923,12 @@ export default function CashierPage() {
                                 <Label>Valor</Label>
                                 <div className="relative">
                                     <span className="absolute left-3 top-2.5 text-muted-foreground text-sm">R$</span>
-                                    <Input 
-                                        type="number" 
+                                    <Input
+                                        type="number"
                                         className="pl-9"
-                                        placeholder="0.00" 
-                                        value={transactionAmount} 
-                                        onChange={(e) => setTransactionAmount(e.target.value)} 
+                                        placeholder="0.00"
+                                        value={transactionAmount}
+                                        onChange={(e) => setTransactionAmount(e.target.value)}
                                     />
                                 </div>
                                 </div>
@@ -944,10 +949,10 @@ export default function CashierPage() {
                                 )}
                                 <div className="space-y-2">
                                 <Label>Descrição / Motivo</Label>
-                                <Input 
-                                    placeholder="Ex: Compra de gelo, motoboy..." 
-                                    value={transactionDesc} 
-                                    onChange={(e) => setTransactionDesc(e.target.value)} 
+                                <Input
+                                    placeholder="Ex: Compra de gelo, motoboy..."
+                                    value={transactionDesc}
+                                    onChange={(e) => setTransactionDesc(e.target.value)}
                                 />
                                 </div>
                             </div>
@@ -957,7 +962,7 @@ export default function CashierPage() {
                             </DialogFooter>
                         </DialogContent>
                     </Dialog>
-                    
+
                     <Dialog open={isClosing} onOpenChange={setIsClosing}>
                         <DialogTrigger asChild>
                             <Button size="sm" variant="destructive" className="h-9 shadow-sm"><XCircle className="mr-2 h-4 w-4" /> Fechar Caixa</Button>
@@ -1003,12 +1008,12 @@ export default function CashierPage() {
                                 </div>
                                 <div className="space-y-2">
                                     <Label className="text-base">Valor contado na gaveta (R$)</Label>
-                                    <Input 
-                                        type="number" 
+                                    <Input
+                                        type="number"
                                         className="text-xl h-12 font-bold"
-                                        placeholder="0.00" 
-                                        value={closingActual} 
-                                        onChange={(e) => setClosingActual(e.target.value)} 
+                                        placeholder="0.00"
+                                        value={closingActual}
+                                        onChange={(e) => setClosingActual(e.target.value)}
                                     />
                                 </div>
                                 <div className="space-y-2">
@@ -1056,18 +1061,18 @@ export default function CashierPage() {
                                 {t.timestamp?.toDate ? format(t.timestamp.toDate(), 'HH:mm') : '--:--'}
                             </TableCell>
                             <TableCell>
-                              <Badge 
+                              <Badge
                                 variant="outline"
                                 className={cn(
                                     "font-semibold text-[10px] uppercase tracking-tighter px-2 py-0 border-transparent",
-                                    t.type === 'withdrawal' && "text-rose-600 bg-rose-50", 
-                                    t.type === 'deposit' && "text-blue-600 bg-blue-50", 
+                                    t.type === 'withdrawal' && "text-rose-600 bg-rose-50",
+                                    t.type === 'deposit' && "text-blue-600 bg-blue-50",
                                     t.type === 'opening' && "text-amber-600 bg-amber-50",
                                     t.type === 'sale' && "text-emerald-600 bg-emerald-50"
                                 )}
                               >
-                                {t.type === 'withdrawal' ? 'Sangria' : 
-                                 t.type === 'deposit' ? 'Reforço' : 
+                                {t.type === 'withdrawal' ? 'Sangria' :
+                                 t.type === 'deposit' ? 'Reforço' :
                                  t.type === 'opening' ? 'Abertura' : 'Venda'}
                               </Badge>
                             </TableCell>

@@ -13,6 +13,7 @@ import { useUser, useFirestore, useCollection, useMemoFirebase, updateDocument, 
 import { collection, query, doc, serverTimestamp, deleteDoc } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { useImpersonation } from '@/context/impersonation-context';
+import { useDashboardCompany } from '../layout';
 import {
     Dialog,
     DialogContent,
@@ -55,7 +56,8 @@ export default function PayablesPage() {
     const firestore = useFirestore();
     const { toast } = useToast();
     const { isImpersonating, impersonatedCompanyId } = useImpersonation();
-    const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+    const { companyId: linkedCompanyId } = useDashboardCompany();
+    const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (linkedCompanyId || user?.uid);
 
     const [activeTab, setActiveTab] = useState('a_vencer');
     const [searchQuery, setSearchQuery] = useState('');

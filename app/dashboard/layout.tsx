@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, useMemo } from 'react';
+import { useEffect, useRef, useState, useMemo, createContext, useContext } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useCollection, useDoc, useFirestore, useMemoFirebase } from '@/firebase';
-import { collection, doc, type Timestamp, query, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, type Timestamp, where } from 'firebase/firestore';
 import { useImpersonation } from '@/context/impersonation-context';
 
 import { Button } from '@/components/ui/button';
@@ -29,6 +29,12 @@ import { useToast } from '@/hooks/use-toast';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 
 const notificationSoundUrl = "https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3";
+
+const DashboardCompanyContext = createContext<{ companyId: string | null; access: string[] | null }>({ companyId: null, access: null });
+
+export function useDashboardCompany() {
+  return useContext(DashboardCompanyContext);
+}
 
 type CompanyData = {
     themeColors?: string;
@@ -115,11 +121,6 @@ export default function DashboardLayout({
   const { toast } = useToast();
 
   useEffect(() => {
-    // Also migrates legacy platform payment settings on the server without exposing the access token.
-    void fetch('/api/payments/public-settings', { cache: 'no-store' }).catch(() => {});
-  }, []);
-
-  useEffect(() => {
     const handleBeforeInstallPrompt = (e: Event) => {
       e.preventDefault();
       setDeferredPrompt(e);
@@ -148,13 +149,39 @@ export default function DashboardLayout({
   };
 
   const handleReloadPage = () => {
-    const currentUrl = new URL(window.location.href);
-    currentUrl.searchParams.set('_refresh', Date.now().toString());
-    window.location.replace(currentUrl.toString());
+    window.location.reload();
   };
 
   // When admin impersonates a company, use their ID instead of the logged-in admin's UID
-  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+  const directCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+
+  const ownMembershipRef = useMemoFirebase(() => {
+    if (!firestore || !user?.uid || isImpersonating) return null;
+    return doc(firestore, `companies/${user.uid}/users/${user.uid}`);
+  }, [firestore, user?.uid, isImpersonating]);
+  const { data: ownMembershipData, isLoading: isLoadingOwnMembership } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(ownMembershipRef);
+
+  const [employeeCompanyId, setEmployeeCompanyId] = useState<string | null>(null);
+  useEffect(() => {
+    if (!firestore || !user?.uid || isImpersonating || isLoadingOwnMembership || ownMembershipData) {
+      if (isImpersonating || isLoadingOwnMembership || ownMembershipData) setEmployeeCompanyId(null);
+      return;
+    }
+    let cancelled = false;
+    getDoc(doc(firestore, 'employeeMemberships', user.uid)).then(async (membership) => {
+      if (cancelled) return;
+      if (!membership.exists() || typeof membership.data().companyId !== 'string') {
+        setEmployeeCompanyId(null);
+        return;
+      }
+      const companyId = membership.data().companyId as string;
+      const companyMembership = await getDoc(doc(firestore, 'companies', companyId, 'users', user.uid));
+      if (!cancelled) setEmployeeCompanyId(companyMembership.exists() ? companyId : null);
+    }).catch(() => { if (!cancelled) setEmployeeCompanyId(null); });
+    return () => { cancelled = true; };
+  }, [firestore, user?.uid, isImpersonating, isLoadingOwnMembership, ownMembershipData]);
+
+  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (ownMembershipData ? user?.uid : employeeCompanyId);
 
   const companyRef = useMemoFirebase(() => {
     if (!firestore || !effectiveCompanyId) return null;
@@ -170,13 +197,39 @@ export default function DashboardLayout({
 
   const { data: adminData, isLoading: isLoadingAdmin } = useDoc(adminRef);
 
+  const membershipRef = useMemoFirebase(() => {
+    if (!firestore || !user?.uid || !effectiveCompanyId || isImpersonating || effectiveCompanyId === user.uid) return null;
+    return doc(firestore, `companies/${effectiveCompanyId}/users/${user.uid}`);
+  }, [firestore, user?.uid, effectiveCompanyId, isImpersonating]);
+  const { data: linkedMembershipData, isLoading: isLoadingMembership } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(membershipRef);
+  const membershipData = effectiveCompanyId === user?.uid ? ownMembershipData : linkedMembershipData;
+  const isCompanyOwner = !isImpersonating && user?.uid === effectiveCompanyId;
+  const isRestrictedEmployee = !isImpersonating && !isCompanyOwner && !!effectiveCompanyId;
+  const allowedAccess = isRestrictedEmployee ? (membershipData?.access || []) : null;
+  const restrictedTarget = allowedAccess?.includes('dashboard') ? '/dashboard' : (allowedAccess?.[0] ? `/dashboard/${allowedAccess[0]}` : '/login');
+
+  useEffect(() => {
+    if (isLoadingMembership || !isRestrictedEmployee || !membershipData || !allowedAccess) return;
+    const routeAccess: Record<string, string> = {
+      '/dashboard/sales': 'sales', '/dashboard/customers': 'customers', '/dashboard/orders': 'orders',
+      '/dashboard/reports': 'reports', '/dashboard/receivables': 'receivables', '/dashboard/payables': 'payables',
+      '/dashboard/comandas': 'comandas', '/dashboard/products': 'products', '/dashboard/coupons': 'coupons',
+      '/dashboard/couriers': 'couriers', '/dashboard/cashier': 'sales',
+    };
+    const requiredAccess = Object.entries(routeAccess).find(([route]) => pathname === route || pathname.startsWith(`${route}/`))?.[1];
+    if (membershipData.isActive === false || (requiredAccess && !allowedAccess.includes(requiredAccess)) || (pathname === '/dashboard/settings' && !allowedAccess.includes('settings'))) {
+      router.replace(restrictedTarget);
+    }
+  }, [pathname, membershipData, allowedAccess, isLoadingMembership, isRestrictedEmployee, restrictedTarget, router]);
+
+  const canReadDashboardOrders = !allowedAccess || allowedAccess.some(area => ['dashboard', 'orders', 'sales', 'comandas'].includes(area));
   const allOrdersRef = useMemoFirebase(() => {
-    if (!firestore || !effectiveCompanyId) return null;
+    if (!firestore || !effectiveCompanyId || !canReadDashboardOrders) return null;
     return query(
       collection(firestore, `companies/${effectiveCompanyId}/orders`),
       where('status', 'in', ['Novo', 'Aguardando pagamento'])
     );
-  }, [firestore, effectiveCompanyId]);
+  }, [firestore, effectiveCompanyId, canReadDashboardOrders]);
 
   const { data: allOrders, isLoading: isLoadingAllOrders } = useCollection<Order>(allOrdersRef);
   
@@ -258,13 +311,14 @@ export default function DashboardLayout({
 }, [companyData]);
 
 
-  if (isUserLoading || isLoadingCompany || !user || isLoadingAllOrders || isLoadingAdmin) {
+  if (isUserLoading || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || isLoadingOwnMembership || (!isImpersonating && !ownMembershipData && !employeeCompanyId)) {
     return <LoadingScreen />;
   }
 
   return (
     <NotificationProvider companyData={companyData}>
       <SoundPlayer />
+      <DashboardCompanyContext.Provider value={{ companyId: effectiveCompanyId || null, access: allowedAccess }}>
       <div className="management-shell grid min-h-screen w-full lg:grid-cols-[256px_1fr]">
         <div className="workspace-sidebar sticky top-0 hidden h-screen border-r lg:block">
           <div className="flex h-full max-h-screen flex-col gap-2">
@@ -274,7 +328,7 @@ export default function DashboardLayout({
               </Link>
             </div>
             <div className="flex-1 py-5 overflow-y-auto">
-              <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} />
+              <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} allowedAccess={allowedAccess} />
             </div>
             <div className="mx-4 mb-4 rounded-xl border border-white/10 bg-white/5 p-3">
               <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Sua empresa</p>
@@ -306,7 +360,7 @@ export default function DashboardLayout({
                   </Link>
                 </div>
                 <div className="mt-5 flex-1 overflow-y-auto">
-                  <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} onNavItemClick={() => setIsMobileMenuOpen(false)} />
+                  <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} allowedAccess={allowedAccess} onNavItemClick={() => setIsMobileMenuOpen(false)} />
                 </div>
               </SheetContent>
             </Sheet>
@@ -378,6 +432,7 @@ export default function DashboardLayout({
           </main>
         </div>
       </div>
+      </DashboardCompanyContext.Provider>
     </NotificationProvider>
   );
 }

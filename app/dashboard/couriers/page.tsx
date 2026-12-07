@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { useUser, useFirestore, useCollection, useMemoFirebase, addDocument, updateDocument, deleteDocument } from '@/firebase';
 import { collection, doc, query, orderBy } from 'firebase/firestore';
+import { useDashboardCompany } from '../layout';
 import {
   Card,
   CardContent,
@@ -39,6 +40,8 @@ type Courier = {
 export default function CouriersPage() {
   const { user, isUserLoading } = useUser();
   const firestore = useFirestore();
+  const { companyId: linkedCompanyId } = useDashboardCompany();
+  const activeCompanyId = linkedCompanyId || user?.uid;
   const { toast } = useToast();
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -53,9 +56,9 @@ export default function CouriersPage() {
   const [isSaving, setIsSaving] = useState(false);
 
   const couriersRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid) return null;
-    return query(collection(firestore, `companies/${user.uid}/couriers`), orderBy('name'));
-  }, [firestore, user?.uid]);
+    if (!firestore || !activeCompanyId) return null;
+    return query(collection(firestore, `companies/${activeCompanyId}/couriers`), orderBy('name'));
+  }, [firestore, activeCompanyId]);
 
   const { data: couriers, isLoading } = useCollection<Courier>(couriersRef);
 
@@ -79,7 +82,7 @@ export default function CouriersPage() {
   };
 
   const handleSave = async () => {
-    if (!firestore || !user) return;
+    if (!firestore || !user || !activeCompanyId) return;
     if (!name || !phone || !pinCode) {
       toast({ title: 'Erro', description: 'Preencha todos os campos.', variant: 'destructive' });
       return;
@@ -96,11 +99,11 @@ export default function CouriersPage() {
       };
 
       if (editingCourier) {
-        const ref = doc(firestore, `companies/${user.uid}/couriers`, editingCourier.id);
+        const ref = doc(firestore, `companies/${activeCompanyId}/couriers`, editingCourier.id);
         await updateDocument(ref, courierData);
         toast({ title: 'Entregador atualizado!' });
       } else {
-        const ref = collection(firestore, `companies/${user.uid}/couriers`);
+        const ref = collection(firestore, `companies/${activeCompanyId}/couriers`);
         await addDocument(ref, courierData);
         toast({ title: 'Entregador adicionado!' });
       }
@@ -113,10 +116,10 @@ export default function CouriersPage() {
   };
 
   const handleDelete = async (id: string) => {
-    if (!firestore || !user) return;
+    if (!firestore || !user || !activeCompanyId) return;
     if (confirm('Tem certeza que deseja excluir este entregador?')) {
       try {
-        const ref = doc(firestore, `companies/${user.uid}/couriers`, id);
+        const ref = doc(firestore, `companies/${activeCompanyId}/couriers`, id);
         await deleteDocument(ref);
         toast({ title: 'Entregador excluído!' });
       } catch (error) {

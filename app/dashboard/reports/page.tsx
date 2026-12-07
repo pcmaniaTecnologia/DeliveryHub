@@ -4,6 +4,7 @@
 import { useState, useMemo } from 'react';
 import { useUser, useFirestore, useCollection, useMemoFirebase } from '@/firebase';
 import { collection, type Timestamp, query, where } from 'firebase/firestore';
+import { useDashboardCompany } from '../layout';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Input } from '@/components/ui/input';
@@ -75,42 +76,44 @@ const PAYMENT_COLORS: { [key: string]: string } = {
 export default function ReportsPage() {
     const { user, isUserLoading } = useUser();
     const firestore = useFirestore();
+    const { companyId: linkedCompanyId } = useDashboardCompany();
+    const activeCompanyId = linkedCompanyId || user?.uid;
 
     const [startDate, setStartDate] = useState(format(subDays(new Date(), 7), 'yyyy-MM-dd'));
     const [endDate, setEndDate] = useState(format(new Date(), 'yyyy-MM-dd'));
 
     const ordersRef = useMemoFirebase(() => {
-        if (!firestore || !user?.uid) return null;
+        if (!firestore || !activeCompanyId) return null;
         const start = startOfDay(parseISO(startDate));
         const end = endOfDay(parseISO(endDate));
         if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start > end) return null;
         return query(
-            collection(firestore, `companies/${user.uid}/orders`),
+            collection(firestore, `companies/${activeCompanyId}/orders`),
             where('orderDate', '>=', start),
             where('orderDate', '<=', end)
         );
-    }, [firestore, user?.uid, startDate, endDate]);
+    }, [firestore, activeCompanyId, startDate, endDate]);
 
     const { data: orders, isLoading } = useCollection<Order>(ordersRef);
 
     const productsRef = useMemoFirebase(() => {
-        if (!firestore || !user?.uid) return null;
-        return collection(firestore, `companies/${user.uid}/products`);
-    }, [firestore, user?.uid]);
+        if (!firestore || !activeCompanyId) return null;
+        return collection(firestore, `companies/${activeCompanyId}/products`);
+    }, [firestore, activeCompanyId]);
 
     const { data: products, isLoading: isLoadingProducts } = useCollection<Product>(productsRef);
 
     const categoriesRef = useMemoFirebase(() => {
-        if (!firestore || !user?.uid) return null;
-        return collection(firestore, `companies/${user.uid}/categories`);
-    }, [firestore, user?.uid]);
+        if (!firestore || !activeCompanyId) return null;
+        return collection(firestore, `companies/${activeCompanyId}/categories`);
+    }, [firestore, activeCompanyId]);
 
     const { data: categories } = useCollection<Category>(categoriesRef);
 
     const payablesRef = useMemoFirebase(() => {
-        if (!firestore || !user?.uid) return null;
-        return collection(firestore, `companies/${user.uid}/payables`);
-    }, [firestore, user?.uid]);
+        if (!firestore || !activeCompanyId) return null;
+        return collection(firestore, `companies/${activeCompanyId}/payables`);
+    }, [firestore, activeCompanyId]);
 
     const { data: payables, isLoading: isLoadingPayables } = useCollection<Payable>(payablesRef);
 

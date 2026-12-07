@@ -19,6 +19,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Textarea } from '@/components/ui/textarea';
 import Image from 'next/image';
 import { useImpersonation } from '@/context/impersonation-context';
+import { useDashboardCompany } from '../layout';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { recordCashierSale } from '@/lib/finance-utils';
 import { formatQuantity } from '@/lib/utils';
@@ -79,7 +80,8 @@ export default function POSPage() {
     const firestore = useFirestore();
     const { toast } = useToast();
     const { isImpersonating, impersonatedCompanyId } = useImpersonation();
-    const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+    const { companyId: linkedCompanyId } = useDashboardCompany();
+    const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (linkedCompanyId || user?.uid);
 
     const companyRef = useMemoFirebase(() => firestore && effectiveCompanyId ? doc(firestore, 'companies', effectiveCompanyId) : null, [firestore, effectiveCompanyId]);
     const { data: companyData } = useDoc<{ name?: string; cnpj?: string; address?: string; city?: string; state?: string }>(companyRef);
@@ -473,13 +475,22 @@ export default function POSPage() {
     const isCustomerPhoneValid = customerPhone.replace(/\D/g, '').length >= 10;
     const isCustomerAddressValid = customerAddress.trim().length >= 5;
     const filteredRegisteredCustomers = useMemo(() => {
-        const normalize = (value: string) => value.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR').replace(/\s+/g, ' ').trim();
+        const normalize = (value: string) => value
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLocaleLowerCase('pt-BR')
+            .replace(/\s+/g, ' ')
+            .trim();
         const search = normalize(customerSearch);
         const digits = customerSearch.replace(/\D/g, '');
-        return (registeredCustomers || []).filter(customer => {
-            const searchableText = normalize(`${customer.name || ''} ${customer.phone || ''} ${customer.email || ''}`);
-            return !search || searchableText.includes(search) || (digits.length >= 4 && (customer.phone || '').replace(/\D/g, '').includes(digits));
-        }).sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR')).slice(0, 6);
+        return (registeredCustomers || [])
+            .filter(customer => {
+                const searchableText = normalize(`${customer.name || ''} ${customer.phone || ''} ${customer.email || ''}`);
+                const phoneDigits = (customer.phone || '').replace(/\D/g, '');
+                return !search || searchableText.includes(search) || (digits.length >= 4 && phoneDigits.includes(digits));
+            })
+            .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'pt-BR'))
+            .slice(0, 6);
     }, [registeredCustomers, customerSearch]);
 
     const selectRegisteredCustomer = (customer: RegisteredCustomer) => {
@@ -611,7 +622,7 @@ export default function POSPage() {
                 setIsSubmitting(false);
                 return;
             }
-            if (customerSearch.trim() && !selectedCustomerId && filteredRegisteredCustomers.length === 0 && !isLoadingCustomers) {
+            if (customerSearch.trim() && !selectedCustomerId && filteredRegisteredCustomers.length === 0) {
                 toast({ variant: 'destructive', title: 'Cliente não encontrado', description: 'Não há cliente com esse nome ou telefone nos cadastros desta empresa. Confira a busca ou preencha os dados manualmente.' });
                 setIsSubmitting(false);
                 return;
@@ -704,25 +715,27 @@ export default function POSPage() {
                 const installmentCount = Math.min(24, Math.max(1, crediarioInstallments));
                 const installmentAmount = Math.round((crediarioAmount / installmentCount) * 100) / 100;
                 for (let index = 0; index < installmentCount; index++) {
-                    const amount = index === installmentCount - 1 ? Math.round((crediarioAmount - installmentAmount * (installmentCount - 1)) * 100) / 100 : installmentAmount;
+                    const amount = index === installmentCount - 1
+                        ? Math.round((crediarioAmount - installmentAmount * (installmentCount - 1)) * 100) / 100
+                        : installmentAmount;
                     const dueDate = new Date();
                     dueDate.setMonth(dueDate.getMonth() + index + 1);
                     await addDocument(receivablesRef, {
-                    companyId: effectiveCompanyId,
-                    customerName: checkoutCustomerName,
-                    customerPhone: checkoutCustomerPhone,
-                    customerAddress: checkoutCustomerAddress,
-                    customerEmail: checkoutCustomerEmail,
-                    ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
-                    originalAmount: amount,
-                    remainingAmount: amount,
-                    status: 'pendente',
-                    dueDate,
-                    createdAt: serverTimestamp(),
-                    originOrderId: docRef.id,
-                    installmentNumber: index + 1,
-                    installmentCount,
-                    notes: `Venda via PDV - Parcela ${index + 1}/${installmentCount}`
+                        companyId: effectiveCompanyId,
+                        customerName: checkoutCustomerName,
+                        customerPhone: checkoutCustomerPhone,
+                        customerAddress: checkoutCustomerAddress,
+                        customerEmail: checkoutCustomerEmail,
+                        ...(selectedCustomerId ? { customerId: selectedCustomerId } : {}),
+                        originalAmount: amount,
+                        remainingAmount: amount,
+                        status: 'pendente',
+                        dueDate,
+                        createdAt: serverTimestamp(),
+                        originOrderId: docRef.id,
+                        installmentNumber: index + 1,
+                        installmentCount,
+                        notes: `Venda via PDV - Parcela ${index + 1}/${installmentCount}`
                     });
                 }
             }
@@ -790,7 +803,7 @@ export default function POSPage() {
             if (stockItems.length > 0) {
                 try {
                     await Promise.all(stockItems.map(item => {
-                        const productRef = doc(firestore, 'companies', user.uid, 'products', item.productId);
+                        const productRef = doc(firestore, 'companies', effectiveCompanyId as string, 'products', item.productId);
                         return updateDocument(productRef, { stock: increment(-item.quantity) });
                     }));
                 } catch (stockError) {
@@ -812,6 +825,8 @@ export default function POSPage() {
             setCustomerAddress('');
             setCustomerEmail('');
             setSelectedCustomerId('');
+            setCustomerAddress('');
+            setCustomerEmail('');
             setPaymentMethod('Dinheiro');
             setDiscount('0.00');
             setAmountReceived('');

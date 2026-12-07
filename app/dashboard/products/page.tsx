@@ -57,6 +57,7 @@ import { Textarea } from '@/components/ui/textarea';
 import { Switch } from '@/components/ui/switch';
 import { useUser, useFirestore, useCollection, useMemoFirebase, addDocument, deleteDocument, updateDocument } from '@/firebase';
 import { useImpersonation } from '@/context/impersonation-context';
+import { useDashboardCompany } from '../layout';
 import { collection, doc, writeBatch, query, where, getDocs } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import {
@@ -135,9 +136,10 @@ type Category = {
 export default function ProductsPage() {
   const { user, isUserLoading } = useUser();
   const { isImpersonating, impersonatedCompanyId } = useImpersonation();
+  const { companyId: linkedCompanyId } = useDashboardCompany();
   const firestore = useFirestore();
   const { toast } = useToast();
-  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (linkedCompanyId || user?.uid);
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);

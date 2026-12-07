@@ -33,6 +33,7 @@ import { MoreHorizontal, Printer, Bike, Ticket } from 'lucide-react';
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog';
 import { Separator } from '@/components/ui/separator';
 import { useToast } from '@/hooks/use-toast';
+import { useDashboardCompany } from '../layout';
 import { generateOrderPrintHtml, generateOrderSectorPrintHtml, generateOrderTokensPrintHtml, openPrintPreview } from '@/lib/print-utils';
 import { Input } from '@/components/ui/input';
 import { Search } from 'lucide-react';
@@ -106,6 +107,8 @@ const statusMap: { [key: string]: Order['status'][] } = {
 
 export default function OrdersPage() {
     const { user, isUserLoading } = useUser();
+    const { companyId: linkedCompanyId } = useDashboardCompany();
+    const activeCompanyId = linkedCompanyId || user?.uid;
     const firestore = useFirestore();
     const { toast } = useToast();
     const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
@@ -119,20 +122,20 @@ export default function OrdersPage() {
     });
 
     const companyRef = useMemoFirebase(() => {
-      if (!firestore || !user?.uid) return null;
-      return doc(firestore, `companies/${user.uid}`);
-    }, [firestore, user?.uid]);
+      if (!firestore || !activeCompanyId) return null;
+      return doc(firestore, `companies/${activeCompanyId}`);
+    }, [firestore, activeCompanyId]);
 
     const { data: companyData, isLoading: isLoadingCompany } = useDoc<Company>(companyRef);
 
     const ordersRef = useMemoFirebase(() => {
-        if (!firestore || !user?.uid) return null;
+        if (!firestore || !activeCompanyId) return null;
         return query(
-            collection(firestore, `companies/${user.uid}/orders`),
+            collection(firestore, `companies/${activeCompanyId}/orders`),
             orderBy('orderDate', 'desc'),
             limit(300)
         );
-    }, [firestore, user?.uid]);
+    }, [firestore, activeCompanyId]);
 
     const { data: orders, isLoading: isLoadingOrders } = useCollection<Order>(ordersRef);
 
@@ -165,7 +168,7 @@ export default function OrdersPage() {
         }
 
         // Continua com a atualização do status em background
-        const orderDocRef = doc(firestore, `companies/${user.uid}/orders`, order.id);
+        const orderDocRef = doc(firestore, `companies/${activeCompanyId}/orders`, order.id);
         const newStatus = { status };
 
         updateDocument(orderDocRef, newStatus).then(() => {
@@ -187,7 +190,7 @@ export default function OrdersPage() {
         openPrintPreview(printHtml);
 
         if (orderToPrint.status === 'Novo' || orderToPrint.status === 'Aguardando pagamento' || orderToPrint.deliveryType === 'Mesa') {
-            const orderDocRef = doc(firestore, `companies/${user.uid}/orders`, orderToPrint.id);
+            const orderDocRef = doc(firestore, `companies/${activeCompanyId}/orders`, orderToPrint.id);
             // Só atualiza se não estiver cancelado ou finalizado
             if (orderToPrint.status !== 'Cancelado' && orderToPrint.status !== 'Entregue') {
                 updateDocument(orderDocRef, { status: 'Em preparo' }).catch(() => {
@@ -206,7 +209,7 @@ export default function OrdersPage() {
         const html = generateOrderSectorPrintHtml(orderToPrint, companyData || undefined);
         openPrintPreview(html);
         if (orderToPrint.status === 'Novo' || orderToPrint.status === 'Aguardando pagamento') {
-            updateDocument(doc(firestore, `companies/${user.uid}/orders`, orderToPrint.id), { status: 'Em preparo' }).catch(() => {});
+            updateDocument(doc(firestore, `companies/${activeCompanyId}/orders`, orderToPrint.id), { status: 'Em preparo' }).catch(() => {});
         }
     };
 
@@ -216,7 +219,7 @@ export default function OrdersPage() {
         openPrintPreview(printHtml);
 
         if (orderToPrint.status === 'Novo' || orderToPrint.status === 'Aguardando pagamento' || orderToPrint.deliveryType === 'Mesa') {
-            const orderDocRef = doc(firestore, `companies/${user.uid}/orders`, orderToPrint.id);
+            const orderDocRef = doc(firestore, `companies/${activeCompanyId}/orders`, orderToPrint.id);
             if (orderToPrint.status !== 'Cancelado' && orderToPrint.status !== 'Entregue') {
                 updateDocument(orderDocRef, { status: 'Em preparo' }).catch(() => {
                     errorEmitter.emit('permission-error', new FirestorePermissionError({
@@ -394,7 +397,7 @@ export default function OrdersPage() {
                                             className="font-medium text-blue-600"
                                             onClick={() => {
                                                 if (!firestore || !user) return;
-                                                const orderDocRef = doc(firestore, `companies/${user.uid}/orders`, order.id);
+                                                const orderDocRef = doc(firestore, `companies/${activeCompanyId}/orders`, order.id);
                                                 updateDocument(orderDocRef, { courierStatus: 'pending' }).then(() => {
                                                     toast({ title: 'Motoboy acionado!', description: 'Pedido enviado para o radar dos entregadores.' });
                                                 });
@@ -443,6 +446,8 @@ export default function OrdersPage() {
 const OrderDetailsDialog = ({ order, company, onOpenChange }: { order: Order; company?: Company; onOpenChange: (isOpen: boolean) => void; }) => {
     const firestore = useFirestore();
     const { user } = useUser();
+    const { companyId } = useDashboardCompany();
+    const activeCompanyId = companyId || user?.uid;
 
      const handlePrint = () => {
         if (!order || !firestore || !user) return;
@@ -450,7 +455,7 @@ const OrderDetailsDialog = ({ order, company, onOpenChange }: { order: Order; co
         openPrintPreview(printHtml);
 
         if (order.status === 'Novo' || order.status === 'Aguardando pagamento' || order.deliveryType === 'Mesa') {
-            const orderRef = doc(firestore, `companies/${user.uid}/orders`, order.id);
+            const orderRef = doc(firestore, `companies/${activeCompanyId}/orders`, order.id);
             if (order.status !== 'Cancelado' && order.status !== 'Entregue') {
                 updateDocument(orderRef, { status: 'Em preparo' }).catch(() => {});
             }
@@ -462,7 +467,7 @@ const OrderDetailsDialog = ({ order, company, onOpenChange }: { order: Order; co
         const html = generateOrderSectorPrintHtml(order, company);
         openPrintPreview(html);
         if (order.status === 'Novo' || order.status === 'Aguardando pagamento') {
-            updateDocument(doc(firestore, `companies/${user.uid}/orders`, order.id), { status: 'Em preparo' }).catch(() => {});
+            updateDocument(doc(firestore, `companies/${activeCompanyId}/orders`, order.id), { status: 'Em preparo' }).catch(() => {});
         }
     };
 
@@ -472,7 +477,7 @@ const OrderDetailsDialog = ({ order, company, onOpenChange }: { order: Order; co
         openPrintPreview(printHtml);
 
         if (order.status === 'Novo' || order.status === 'Aguardando pagamento' || order.deliveryType === 'Mesa') {
-            const orderRef = doc(firestore, `companies/${user.uid}/orders`, order.id);
+            const orderRef = doc(firestore, `companies/${activeCompanyId}/orders`, order.id);
             if (order.status !== 'Cancelado' && order.status !== 'Entregue') {
                 updateDocument(orderRef, { status: 'Em preparo' }).catch(() => {});
             }

@@ -6,10 +6,10 @@ import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from './ui/separator';
 
-export function DashboardNav({ newOrdersCount = 0, isAdmin = false, comandasEnabled = true, onNavItemClick }: { newOrdersCount?: number, isAdmin?: boolean, comandasEnabled?: boolean, onNavItemClick?: () => void }) {
+export function DashboardNav({ newOrdersCount = 0, isAdmin = false, comandasEnabled = true, allowedAccess, onNavItemClick }: { newOrdersCount?: number, isAdmin?: boolean, comandasEnabled?: boolean, allowedAccess?: string[] | null, onNavItemClick?: () => void }) {
   const pathname = usePathname();
 
-  const navItems = [
+  const allNavItems = [
     { href: '/dashboard', label: 'Painel', icon: Home },
     { href: '/dashboard/sales', label: 'PDV', icon: Store },
     { href: '/dashboard/customers', label: 'Clientes', icon: Users },
@@ -23,6 +23,7 @@ export function DashboardNav({ newOrdersCount = 0, isAdmin = false, comandasEnab
     { href: '/dashboard/couriers', label: 'Entregadores', icon: Bike },
     { href: '/dashboard/settings', label: 'Configurações', icon: SettingsIcon },
   ];
+  const navItems = allowedAccess ? allNavItems.filter(item => allowedAccess.includes(item.href === '/dashboard' ? 'dashboard' : item.href.split('/').pop()!)) : allNavItems;
 
   const adminNavItem = { href: '/admin', label: 'Painel Do Administrador', icon: ShieldCheck };
 

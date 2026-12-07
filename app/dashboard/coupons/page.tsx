@@ -53,6 +53,7 @@ import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useUser, useFirestore, useCollection, useMemoFirebase, addDocument, deleteDocument, updateDocument } from '@/firebase';
 import { collection, doc } from 'firebase/firestore';
+import { useDashboardCompany } from '../layout';
 import { useToast } from '@/hooks/use-toast';
 import {
   AlertDialog,
@@ -89,6 +90,8 @@ const couponFormSchema = z.object({
 
 export default function CouponsPage() {
   const { user, isUserLoading } = useUser();
+  const { companyId: linkedCompanyId } = useDashboardCompany();
+  const activeCompanyId = linkedCompanyId || user?.uid;
   const firestore = useFirestore();
   const { toast } = useToast();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
@@ -126,25 +129,25 @@ export default function CouponsPage() {
   }, [editingCoupon, form]);
 
   const couponsRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid) return null;
-    return collection(firestore, `companies/${user.uid}/coupons`);
-  }, [firestore, user?.uid]);
+    if (!firestore || !activeCompanyId) return null;
+    return collection(firestore, `companies/${activeCompanyId}/coupons`);
+  }, [firestore, activeCompanyId]);
 
   const { data: coupons, isLoading: isLoadingCoupons } = useCollection<Coupon>(couponsRef);
 
   const onSubmit = (values: z.infer<typeof couponFormSchema>) => {
-    if (!user) return;
+    if (!user || !activeCompanyId) return;
 
     const couponData = {
       ...values,
-      companyId: user.uid,
+      companyId: activeCompanyId,
     };
 
     let promise;
 
     if (editingCoupon) {
       if (!firestore) return;
-      const couponDocRef = doc(firestore, `companies/${user.uid}/coupons/${editingCoupon.id}`);
+      const couponDocRef = doc(firestore, `companies/${activeCompanyId}/coupons/${editingCoupon.id}`);
       promise = updateDocument(couponDocRef, {
           ...couponData,
           isActive: editingCoupon.isActive,
@@ -171,8 +174,8 @@ export default function CouponsPage() {
   };
 
   const handleDeleteCoupon = (couponId: string) => {
-    if (!firestore || !user) return;
-    const couponDocRef = doc(firestore, `companies/${user.uid}/coupons/${couponId}`);
+    if (!firestore || !user || !activeCompanyId) return;
+    const couponDocRef = doc(firestore, `companies/${activeCompanyId}/coupons/${couponId}`);
     deleteDocument(couponDocRef).then(() => {
         toast({
             title: 'Cupom Excluído',

@@ -5,6 +5,7 @@ import { collection, serverTimestamp } from 'firebase/firestore';
 import { Search, UserPlus, Users, Pencil, Loader2 } from 'lucide-react';
 import { useUser, useFirestore, useCollection, useMemoFirebase, addDocument, updateDocument } from '@/firebase';
 import { useImpersonation } from '@/context/impersonation-context';
+import { useDashboardCompany } from '../layout';
 import { useToast } from '@/hooks/use-toast';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +20,8 @@ export default function CustomersPage() {
   const { user } = useUser();
   const firestore = useFirestore();
   const { isImpersonating, impersonatedCompanyId } = useImpersonation();
-  const companyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+  const { companyId: linkedCompanyId } = useDashboardCompany();
+  const companyId = isImpersonating ? impersonatedCompanyId : (linkedCompanyId || user?.uid);
   const { toast } = useToast();
   const [search, setSearch] = useState('');
   const [open, setOpen] = useState(false);

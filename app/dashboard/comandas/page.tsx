@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { cn } from '@/lib/utils';
 import { useImpersonation } from '@/context/impersonation-context';
+import { useDashboardCompany } from '../layout';
 import { Loader2, Users, User, Receipt, Clock, CheckCircle2, PlusCircle, Trash2, Plus, Minus, X, Calculator, ShoppingBag, Search, Tag, Wallet, HandCoins, ArrowDownCircle, Banknote, Lock, Printer, UtensilsCrossed, Ticket } from 'lucide-react';
 import { generateTokenPrintHtml, printHtml } from '@/lib/print-utils';
 import { generateFinalizedComandaHtml, type FinalizedComanda } from '@/lib/finalized-comandas';
@@ -52,10 +53,11 @@ export default function ComandasPage() {
     const { user } = useUser();
     const firestore = useFirestore();
     const { isImpersonating, impersonatedCompanyId } = useImpersonation();
+    const { companyId: linkedCompanyId } = useDashboardCompany();
     const { toast } = useToast();
     const router = useRouter();
-    
-    const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
+
+    const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (linkedCompanyId || user?.uid);
 
     // ─── Sessão de Caixa Aberta ───────────────────────────────────────────
     const openSessionRef = useMemoFirebase(() => {
@@ -83,8 +85,8 @@ export default function ComandasPage() {
     const themeColors = useMemo(() => {
         if (!companyData?.themeColors) return { primary: '#6366f1', accent: '#f59e0b' };
         try {
-            const parsed = typeof companyData.themeColors === 'string' 
-                ? JSON.parse(companyData.themeColors) 
+            const parsed = typeof companyData.themeColors === 'string'
+                ? JSON.parse(companyData.themeColors)
                 : companyData.themeColors;
             return {
                 primary: parsed.primary || '#6366f1',
@@ -104,7 +106,7 @@ export default function ComandasPage() {
     }, [firestore, effectiveCompanyId]);
 
     const { data: allOrders, isLoading: isLoadingOrders } = useCollection<Order>(ordersRef);
-    
+
     const reservationsRef = useMemoFirebase(() => {
         if (!firestore || !effectiveCompanyId) return null;
         return collection(firestore, `companies/${effectiveCompanyId}/tableReservations`);
@@ -117,16 +119,16 @@ export default function ComandasPage() {
 
         // Filter orders that belong to tables and are not closed
         const tableOrders = allOrders.filter(
-            order => (order.deliveryType === 'Mesa' || order.tableNumber) 
-                     && order.status !== 'Entregue' 
+            order => (order.deliveryType === 'Mesa' || order.tableNumber)
+                     && order.status !== 'Entregue'
                      && order.status !== 'Cancelado'
         );
 
         // Group by table number
         const grouped = tableOrders.reduce((acc, order) => {
             const table = String(order.tableNumber || 'Sem Número').trim();
-            const orderTime = order.orderDate && typeof order.orderDate.toMillis === 'function' 
-                ? order.orderDate.toMillis() 
+            const orderTime = order.orderDate && typeof order.orderDate.toMillis === 'function'
+                ? order.orderDate.toMillis()
                 : (order.orderDate ? new Date(order.orderDate as any).getTime() : Date.now());
 
             const meta = companyData?.tableMetadata?.[table];
@@ -149,7 +151,7 @@ export default function ComandasPage() {
             acc[table].totalAmount += Number(order.totalAmount || 0);
             if (order.waiterName) acc[table].waiters.add(order.waiterName);
             if (order.customerName && order.customerName !== 'Cliente na Mesa') acc[table].customerNames.add(order.customerName);
-            
+
             if (orderTime < acc[table].oldestOrderTime) {
                 acc[table].oldestOrderTime = orderTime;
             }
@@ -209,7 +211,7 @@ export default function ComandasPage() {
             const meta = companyData?.tableMetadata?.[selectedTable.tableNumber];
             const customersArray = Array.from(selectedTable.customerNames || []).filter(Boolean);
             const fallbackName = customersArray.length > 0 ? String(customersArray[0]) : '';
-            
+
             setTableOccupants(meta?.occupants || 1);
             setTableCustomerName(meta?.customerName || fallbackName);
             setTableCustomerPhone('');
@@ -224,7 +226,7 @@ export default function ComandasPage() {
 
     const handleUpdateTableMetadata = async (name?: string, occupants?: number) => {
         if (!companyRef || !selectedTable) return;
-        
+
         const tableId = String(selectedTable.tableNumber);
         const currentMeta = companyData?.tableMetadata?.[tableId] || {};
 
@@ -262,7 +264,7 @@ export default function ComandasPage() {
     const [reserveTableNum, setReserveTableNum] = useState('');
     const [reserveCustName, setReserveCustName] = useState('');
     const [isSavingReservation, setIsSavingReservation] = useState(false);
-    
+
     // Transfer State
     const [isTransferDialogOpen, setIsTransferDialogOpen] = useState(false);
     const [transferToTable, setTransferToTable] = useState('');
@@ -306,9 +308,9 @@ export default function ComandasPage() {
         setIsSavingTransfer(true);
         try {
             // Find orders for the current selected table
-            const tableOrders = allOrders?.filter(o => 
-                (o.deliveryType === 'Mesa' || o.tableNumber) && 
-                String(o.tableNumber) === String(selectedTable.tableNumber) && 
+            const tableOrders = allOrders?.filter(o =>
+                (o.deliveryType === 'Mesa' || o.tableNumber) &&
+                String(o.tableNumber) === String(selectedTable.tableNumber) &&
                 o.status !== 'Entregue' && o.status !== 'Cancelado'
             );
 
@@ -323,7 +325,7 @@ export default function ComandasPage() {
                     deliveryAddress: `Mesa ${transferToTable}`
                 });
             }
-            
+
             setIsTransferDialogOpen(false);
             setTransferToTable('');
             setSelectedTable(null);
@@ -374,9 +376,9 @@ export default function ComandasPage() {
 
     const filteredTables = useMemo(() => {
         if (!searchQuery.trim()) return allTables;
-        
+
         const query = searchQuery.toLowerCase();
-        
+
         return allTables.filter((table) => {
             if (table?.tableNumber && table.tableNumber.toString().toLowerCase().includes(query)) return true;
             if (table?.customerNames) {
@@ -388,7 +390,7 @@ export default function ComandasPage() {
             return false;
         });
     }, [allTables, searchQuery]);
-    
+
     // Checkout states
     const [selectedItemsKeys, setSelectedItemsKeys] = useState<Set<string>>(new Set());
     const [payments, setPayments] = useState<{ method: string; amount: number }[]>([]);
@@ -426,7 +428,7 @@ export default function ComandasPage() {
         setTokenSelectedProduct(null);
         setIsTokenSearchOpen(true);
     };
-    
+
     const handleSelectTokenProduct = (product: {id: string, name: string, price: number}) => {
         setTokenSelectedProduct(product);
         setTokenProductSearch(product.name);
@@ -445,7 +447,7 @@ export default function ComandasPage() {
             const price = tokenSelectedProduct.price;
             const orderTotal = price * tokenQuantity;
             const clientName = tokenCustomerName.trim();
-            
+
             if (tokenPaymentMethod === 'Crediário') {
                 const nameParts = clientName.split(/\s+/).filter(Boolean);
                 if (nameParts.length < 2 || nameParts.some(part => part.length < 2)) {
@@ -498,24 +500,26 @@ export default function ComandasPage() {
                 const installmentCount = Math.min(24, Math.max(1, tokenCrediarioInstallments));
                 const installmentAmount = Math.round((orderTotal / installmentCount) * 100) / 100;
                 for (let index = 0; index < installmentCount; index++) {
-                    const amount = index === installmentCount - 1 ? Math.round((orderTotal - installmentAmount * (installmentCount - 1)) * 100) / 100 : installmentAmount;
+                    const amount = index === installmentCount - 1
+                        ? Math.round((orderTotal - installmentAmount * (installmentCount - 1)) * 100) / 100
+                        : installmentAmount;
                     const dueDate = new Date();
                     dueDate.setMonth(dueDate.getMonth() + index + 1);
                     await addDocument(receivablesRef, {
-                    companyId: effectiveCompanyId,
-                    customerName: finalCustomerName,
-                    customerPhone: tokenCustomerPhone.trim(),
-                    customerAddress: tokenCustomerAddress.trim(),
-                    customerEmail: '',
-                    originalAmount: amount,
-                    remainingAmount: amount,
-                    status: 'pendente',
-                    dueDate,
-                    createdAt: serverTimestamp(),
-                    originOrderId: docRef.id || '',
-                    installmentNumber: index + 1,
-                    installmentCount,
-                    notes: `Ficha Rápida no Crediário - Parcela ${index + 1}/${installmentCount}`
+                        companyId: effectiveCompanyId,
+                        customerName: finalCustomerName,
+                        customerPhone: tokenCustomerPhone.trim(),
+                        customerAddress: tokenCustomerAddress.trim(),
+                        customerEmail: '',
+                        originalAmount: amount,
+                        remainingAmount: amount,
+                        status: 'pendente',
+                        dueDate,
+                        createdAt: serverTimestamp(),
+                        originOrderId: docRef.id || '',
+                        installmentNumber: index + 1,
+                        installmentCount,
+                        notes: `Ficha Rápida no Crediário - Parcela ${index + 1}/${installmentCount}`
                     });
                 }
             }
@@ -561,10 +565,10 @@ export default function ComandasPage() {
     // Pre-calculate items for the selected table
     const tableItems = useMemo(() => {
         if (!selectedTable) return [];
-        
+
         // Find current table in allTables to get real-time updates
         const currentTable = allTables.find((t: any) => String(t.tableNumber) === String(selectedTable.tableNumber)) || selectedTable;
-        
+
         const items: any[] = [];
         (currentTable.orders || []).forEach((order: Order) => {
             (order.orderItems || []).forEach((item, idx) => {
@@ -590,10 +594,10 @@ export default function ComandasPage() {
         try {
             const orderRef = doc(firestore, `companies/${effectiveCompanyId}/orders`, item.orderId);
             const originalOrder = item.originalOrder;
-            
+
             const newOrderItems = [...originalOrder.orderItems];
             newOrderItems.splice(item.roundIdx, 1);
-            
+
             if (newOrderItems.length === 0) {
                 await deleteDocument(orderRef);
             } else {
@@ -656,7 +660,7 @@ export default function ComandasPage() {
                         ${tableCustomerName ? `<p style="margin: 0;">Cliente: ${tableCustomerName}</p>` : ''}
                         <p style="margin: 0;">Data: ${new Date().toLocaleDateString()} ${new Date().toLocaleTimeString()}</p>
                     </div>
-                    
+
                     <div>
                         ${tableItems.map((item: any) => `
                             <div class="item">
@@ -790,14 +794,14 @@ export default function ComandasPage() {
             const ordersRef = collection(firestore, 'companies', effectiveCompanyId, 'orders');
             const itemsBeingPaid = tableItems.filter(item => selectedItemsKeys.has(item.uniqueKey));
             const paymentSummary = payments.map(p => `${p.method}: R$ ${p.amount.toFixed(2)}`).join(' | ');
-            
+
             // Calcula o total real pago (com descontos aplicados)
             const totalPaidAmount = itemsToPayTotal;
 
             // Identify unique orders involved
             const ordersToProcess = new Set(itemsBeingPaid.map(i => i.orderId));
             let mainOrderId: string | undefined = undefined;
-            
+
             for (const orderId of Array.from(ordersToProcess)) {
                 const originalOrder = selectedTable.orders.find((o: Order) => o.id === orderId);
                 if (!originalOrder) continue;
@@ -805,9 +809,9 @@ export default function ComandasPage() {
 
                 const itemsSelectedInThisOrder = itemsBeingPaid.filter(i => i.orderId === orderId);
                 const itemsRemainingInThisOrder = (originalOrder.orderItems || []).filter((_: any, idx: number) => !selectedItemsKeys.has(`${orderId}-${idx}`));
-                
+
                 const orderRef = doc(firestore, `companies/${effectiveCompanyId}/orders`, orderId);
-                
+
                 if (itemsRemainingInThisOrder.length === 0) {
                     // SE TODOS OS ITENS DESTE PEDIDO FORAM PAGOS:
                     await updateDocument(orderRef, {
@@ -868,27 +872,30 @@ export default function ComandasPage() {
             if (hasCrediario) {
                 const crediarioAmount = payments.filter(p => p.method === 'Crediário').reduce((acc, p) => acc + p.amount, 0);
                 const receivablesRef = collection(firestore, 'companies', effectiveCompanyId, 'receivables');
+
                 const installmentCount = Math.min(24, Math.max(1, crediarioInstallments));
                 const installmentAmount = Math.round((crediarioAmount / installmentCount) * 100) / 100;
                 for (let index = 0; index < installmentCount; index++) {
-                    const amount = index === installmentCount - 1 ? Math.round((crediarioAmount - installmentAmount * (installmentCount - 1)) * 100) / 100 : installmentAmount;
+                    const amount = index === installmentCount - 1
+                        ? Math.round((crediarioAmount - installmentAmount * (installmentCount - 1)) * 100) / 100
+                        : installmentAmount;
                     const dueDate = new Date();
                     dueDate.setMonth(dueDate.getMonth() + index + 1);
                     await addDocument(receivablesRef, {
-                    companyId: effectiveCompanyId,
-                    customerName: tableCustomerName.trim(),
-                    customerPhone: tableCustomerPhone.trim(),
-                    customerAddress: tableCustomerAddress.trim(),
-                    customerEmail: '',
-                    originalAmount: amount,
-                    remainingAmount: amount,
-                    status: 'pendente',
-                    dueDate,
-                    createdAt: serverTimestamp(),
-                    originOrderId: mainOrderId || '',
-                    installmentNumber: index + 1,
-                    installmentCount,
-                    notes: `Comanda no Crediário - Mesa ${selectedTable.tableNumber} - Parcela ${index + 1}/${installmentCount}`
+                        companyId: effectiveCompanyId,
+                        customerName: tableCustomerName.trim(),
+                        customerPhone: tableCustomerPhone.trim(),
+                        customerAddress: tableCustomerAddress.trim(),
+                        customerEmail: '',
+                        originalAmount: amount,
+                        remainingAmount: amount,
+                        status: 'pendente',
+                        dueDate,
+                        createdAt: serverTimestamp(),
+                        originOrderId: mainOrderId || '',
+                        installmentNumber: index + 1,
+                        installmentCount,
+                        notes: `Comanda no Crediário - Mesa ${selectedTable.tableNumber} - Parcela ${index + 1}/${installmentCount}`
                     });
                 }
             }
@@ -967,7 +974,7 @@ export default function ComandasPage() {
                 total: totalPaidAmount,
                 payments: payments.map(payment => ({ method: payment.method, amount: payment.amount })),
             };
-            
+
             // Limpa contribuições da mesa
             await clearTableContributions(selectedTable.tableNumber);
 
@@ -1119,8 +1126,8 @@ export default function ComandasPage() {
                     {filteredTables.map((table) => {
                         if (table.isFree) {
                             return (
-                                <Card 
-                                    key={`free-${table.tableNumber}`} 
+                                <Card
+                                    key={`free-${table.tableNumber}`}
                                     className={cn(
                                         "group relative overflow-hidden transition-all duration-500 border border-slate-200/60 shadow-sm hover:shadow-2xl hover:-translate-y-2 rounded-[2rem] bg-white/80 backdrop-blur-xl",
                                         table.isReserved ? "ring-2 ring-opacity-50" : ""
@@ -1129,7 +1136,7 @@ export default function ComandasPage() {
                                 >
                                     <div className="absolute inset-0 bg-gradient-to-b from-white/90 to-white/30 z-0 pointer-events-none" />
                                     <div className="absolute -right-12 -top-12 w-40 h-40 bg-emerald-400/10 rounded-full blur-3xl group-hover:bg-emerald-400/20 transition-all duration-700" />
-                                    
+
                                     <div className="p-6 relative z-10 flex flex-col h-full justify-between">
                                         <div className="flex justify-between items-start mb-6">
                                             <div className="flex flex-col">
@@ -1157,7 +1164,7 @@ export default function ComandasPage() {
                                             )}
                                         </div>
 
-                                        <Button 
+                                        <Button
                                             className="w-full h-12 rounded-2xl font-bold gap-2 bg-slate-900 text-white hover:bg-emerald-500 hover:text-white transition-all duration-300 shadow-md group-hover:shadow-lg mt-4"
                                             onClick={() => router.push(`/waiter/${effectiveCompanyId}/dashboard/menu?table=${table.tableNumber}&admin=true`)}
                                         >
@@ -1174,8 +1181,8 @@ export default function ComandasPage() {
                         const customersArray = Array.from(table.customerNames || []).filter(Boolean);
 
                         return (
-                            <Card 
-                                key={table.tableNumber} 
+                            <Card
+                                key={table.tableNumber}
                                 className="group relative overflow-hidden transition-all duration-500 border-none shadow-lg hover:shadow-2xl hover:-translate-y-2 rounded-[2rem] cursor-pointer"
                                 onClick={() => setSelectedTable(table)}
                             >
@@ -1183,7 +1190,7 @@ export default function ComandasPage() {
                                 {/* Abstract glowing shapes for modern depth */}
                                 <div className="absolute -right-12 -top-12 w-48 h-48 bg-white/10 rounded-full blur-3xl group-hover:scale-150 transition-transform duration-1000 ease-out" />
                                 <div className="absolute -left-12 -bottom-12 w-40 h-40 bg-black/20 rounded-full blur-2xl group-hover:scale-150 transition-transform duration-1000 ease-out" />
-                                
+
                                 <div className="p-6 relative z-10 flex flex-col h-full text-white justify-between">
                                     <div className="flex justify-between items-start mb-6">
                                         <div className="flex flex-col">
@@ -1210,7 +1217,7 @@ export default function ComandasPage() {
                                             <Clock className="h-3.5 w-3.5" />
                                             <span className="text-[10px] font-bold uppercase tracking-widest">Há {minsOpen} min</span>
                                         </div>
-                                        
+
                                         <div>
                                             <p className="text-[10px] uppercase font-bold tracking-widest text-white/50 mb-1">Cliente / Detalhes</p>
                                             <p className={`text-base font-bold leading-tight line-clamp-2 ${table.customerNameFromMeta ? '' : (customersArray.length > 0 ? '' : 'italic text-white/60 font-medium')}`}>
@@ -1218,7 +1225,7 @@ export default function ComandasPage() {
                                             </p>
                                         </div>
                                     </div>
-                                    
+
                                     <div className="mt-4 pt-4 border-t border-white/20 flex items-end justify-between">
                                         <div className="flex flex-col gap-2">
                                             <div className="flex flex-wrap gap-1 max-w-[120px]">
@@ -1232,7 +1239,7 @@ export default function ComandasPage() {
                                                 {table.orders.length} {table.orders.length === 1 ? 'Pedido' : 'Pedidos'}
                                             </Badge>
                                         </div>
-                                        
+
                                         <div className="text-right">
                                             <p className="text-[10px] uppercase font-bold tracking-widest text-white/60 mb-0.5">Total</p>
                                             <p className="text-3xl font-black tracking-tighter drop-shadow-md">
@@ -1258,10 +1265,10 @@ export default function ComandasPage() {
                                     {selectedTable.isReserved && (
                                         <Badge className="bg-amber-100 text-amber-700 border-amber-200 gap-1 pr-1 text-[10px] animate-in zoom-in-95">
                                             {selectedTable.reservationName}
-                                            <Button 
-                                                variant="ghost" 
-                                                size="icon" 
-                                                className="h-4 w-4 ml-1 hover:bg-amber-200 rounded-full" 
+                                            <Button
+                                                variant="ghost"
+                                                size="icon"
+                                                className="h-4 w-4 ml-1 hover:bg-amber-200 rounded-full"
                                                 onClick={(e) => {
                                                     e.stopPropagation();
                                                     handleCancelReservation(selectedTable.tableNumber);
@@ -1276,20 +1283,20 @@ export default function ComandasPage() {
                                 <span className="text-primary font-bold">R$ {selectedTable.totalAmount.toFixed(2)}</span>
                             </DialogTitle>
                         </DialogHeader>
-                        
+
                         {/* Quick Table Settings (Occupants & Name) */}
                         <div className="bg-primary/5 border-b p-4 grid grid-cols-2 gap-4">
                             <div className="space-y-1.5">
                                 <Label className="text-[10px] uppercase font-black text-muted-foreground tracking-widest flex items-center gap-1">
                                     <User className="w-3 h-3" /> Nome do Cliente {hasCrediarioSelected && <span className="text-destructive">*</span>}
                                 </Label>
-                                <Input 
+                                <Input
                                     placeholder={hasCrediarioSelected ? 'Nome e sobrenome' : 'Ex: João da Silva'}
                                     autoComplete="name"
                                     aria-required={hasCrediarioSelected}
                                     aria-invalid={hasCrediarioSelected && !isTableCustomerNameValid}
                                     className={`h-9 bg-white font-bold ${hasCrediarioSelected && !isTableCustomerNameValid ? 'border-destructive focus-visible:ring-destructive' : ''}`}
-                                    value={tableCustomerName} 
+                                    value={tableCustomerName}
                                     onChange={(e) => setTableCustomerName(e.target.value)}
                                     onBlur={() => handleUpdateTableMetadata(tableCustomerName)}
                                 />
@@ -1304,10 +1311,10 @@ export default function ComandasPage() {
                                         setTableOccupants(n);
                                         handleUpdateTableMetadata(undefined, n);
                                     }}><Minus className="h-4 w-4" /></Button>
-                                    <Input 
-                                        type="number" 
-                                        className="h-9 bg-white text-center font-bold" 
-                                        value={tableOccupants} 
+                                    <Input
+                                        type="number"
+                                        className="h-9 bg-white text-center font-bold"
+                                        value={tableOccupants}
                                         onChange={(e) => {
                                             const n = parseInt(e.target.value) || 1;
                                             setTableOccupants(n);
@@ -1362,16 +1369,16 @@ export default function ComandasPage() {
                                 </p>
                             </div>
                         )}
-                        
+
                         <div className="flex-1 overflow-y-auto pr-2 space-y-4 py-2">
                              {isCheckoutMode ? (
                                 <div className="space-y-6">
                                      <div className="bg-muted/30 rounded-xl p-4 border border-primary/20">
                                         <div className="flex justify-between items-center mb-4 bg-primary/10 p-3 rounded-xl border border-primary/20">
                                             <div className="flex items-center gap-3">
-                                                <Checkbox 
+                                                <Checkbox
                                                     id="select-all-checkout"
-                                                    checked={selectedItemsKeys.size === tableItems.length && tableItems.length > 0} 
+                                                    checked={selectedItemsKeys.size === tableItems.length && tableItems.length > 0}
                                                     onCheckedChange={selectAllItems}
                                                     className="h-5 w-5"
                                                 />
@@ -1393,8 +1400,8 @@ export default function ComandasPage() {
                                                 return (
                                                 <div key={item.uniqueKey} className={`rounded-lg border transition-colors ${isSelected ? 'bg-primary/5 border-primary/30' : 'bg-background'}`}>
                                                     <div className="p-3 flex items-start gap-3">
-                                                        <Checkbox 
-                                                            checked={isSelected} 
+                                                        <Checkbox
+                                                            checked={isSelected}
                                                             onCheckedChange={() => toggleItemSelection(item.uniqueKey)}
                                                             className="mt-1"
                                                         />
@@ -1427,10 +1434,10 @@ export default function ComandasPage() {
                                                         <div className="px-3 pb-3 pt-1 border-t bg-primary/5 flex gap-2 animate-in slide-in-from-top-1">
                                                             <div className="relative flex-1">
                                                                 <span className="absolute left-2 top-2 text-[10px] font-bold text-primary">R$</span>
-                                                                <Input 
+                                                                <Input
                                                                     size={1}
-                                                                    className="h-8 pl-6 text-xs" 
-                                                                    placeholder="Valor do Abatimento" 
+                                                                    className="h-8 pl-6 text-xs"
+                                                                    placeholder="Valor do Abatimento"
                                                                     value={discountInput}
                                                                     onChange={(e) => setDiscountInput(e.target.value)}
                                                                     onKeyDown={(e) => e.key === 'Enter' && applyDiscount(item.uniqueKey)}
@@ -1466,8 +1473,8 @@ export default function ComandasPage() {
                                                     </Select>
                                                     <div className="relative w-32">
                                                         <span className="absolute left-2 top-2.5 text-xs text-muted-foreground font-bold">R$</span>
-                                                        <Input 
-                                                            className="h-10 pl-7 font-bold" 
+                                                        <Input
+                                                            className="h-10 pl-7 font-bold"
                                                             placeholder="0,00"
                                                             value={newPaymentAmount}
                                                             onChange={(e) => setNewPaymentAmount(e.target.value)}
@@ -1482,7 +1489,9 @@ export default function ComandasPage() {
                                                         <Label htmlFor="table-crediario-installments">Parcelas do crediário</Label>
                                                         <Select value={String(crediarioInstallments)} onValueChange={value => setCrediarioInstallments(Number(value))}>
                                                             <SelectTrigger id="table-crediario-installments" className="h-9 bg-white"><SelectValue /></SelectTrigger>
-                                                            <SelectContent>{Array.from({ length: 24 }, (_, index) => index + 1).map(count => <SelectItem key={count} value={String(count)}>{count}x</SelectItem>)}</SelectContent>
+                                                            <SelectContent>
+                                                                {Array.from({ length: 24 }, (_, index) => index + 1).map(count => <SelectItem key={count} value={String(count)}>{count}x</SelectItem>)}
+                                                            </SelectContent>
                                                         </Select>
                                                         <p className="text-xs text-muted-foreground">Vencimentos mensais.</p>
                                                     </div>
@@ -1569,10 +1578,10 @@ export default function ComandasPage() {
                                                     </div>
                                                     <div className="flex items-center gap-3">
                                                         <span className="font-bold">R$ {((item.finalPrice || item.unitPrice) * item.quantity).toFixed(2)}</span>
-                                                        <Button 
-                                                            variant="ghost" 
-                                                            size="icon" 
-                                                            className="h-6 w-6 text-destructive opacity-0 group-hover:opacity-100 transition-opacity" 
+                                                        <Button
+                                                            variant="ghost"
+                                                            size="icon"
+                                                            className="h-6 w-6 text-destructive opacity-0 group-hover:opacity-100 transition-opacity"
                                                             onClick={() => handleRemoveItem(item)}
                                                             title="Remover Item"
                                                         >
@@ -1603,33 +1612,33 @@ export default function ComandasPage() {
                             ) : (
                                 <div className="flex flex-col sm:flex-row gap-2 w-full">
                                     <Button variant="outline" className="h-12 px-4 order-last sm:order-first" onClick={() => setSelectedTable(null)}>Fechar</Button>
-                                    
+
                                     <div className="flex flex-wrap gap-2 flex-1 justify-end">
-                                        <Button 
-                                            variant="outline" 
+                                        <Button
+                                            variant="outline"
                                             className="h-12 px-4 gap-2 border-indigo-200 text-indigo-600 hover:bg-indigo-50"
                                             onClick={handlePrintConference}
                                         >
                                             <Printer className="h-4 w-4" />
                                             <span translate="no">Ratear Conta</span>
                                         </Button>
-                                        <Button 
-                                            variant="secondary" 
-                                            className="h-12 px-4 text-sm font-bold" 
+                                        <Button
+                                            variant="secondary"
+                                            className="h-12 px-4 text-sm font-bold"
                                             onClick={() => {
                                                 setSelectedItemsKeys(new Set());
                                                 setIsCheckoutMode(true);
-                                            }} 
+                                            }}
                                             disabled={tableItems.length === 0}
                                         >
                                             Pagamento Parcial
                                         </Button>
-                                        <Button 
-                                            className="h-12 px-5 text-sm font-bold shadow-lg bg-emerald-600 hover:bg-emerald-700 gap-2" 
+                                        <Button
+                                            className="h-12 px-5 text-sm font-bold shadow-lg bg-emerald-600 hover:bg-emerald-700 gap-2"
                                             onClick={() => {
                                                 setSelectedItemsKeys(new Set(tableItems.map(i => i.uniqueKey)));
                                                 setIsCheckoutMode(true);
-                                            }} 
+                                            }}
                                             disabled={tableItems.length === 0}
                                         >
                                             <CheckCircle2 className="h-4 w-4" /> Fechar Completa
@@ -1699,10 +1708,10 @@ export default function ComandasPage() {
                     <div className="grid gap-4 py-4">
                         <div className="space-y-2">
                             <Label>Número da Mesa de Destino</Label>
-                            <Input 
-                                placeholder="Ex: 12" 
-                                value={transferToTable} 
-                                onChange={(e) => setTransferToTable(e.target.value)} 
+                            <Input
+                                placeholder="Ex: 12"
+                                value={transferToTable}
+                                onChange={(e) => setTransferToTable(e.target.value)}
                                 autoFocus
                             />
                         </div>
@@ -1718,8 +1727,8 @@ export default function ComandasPage() {
             </Dialog>
 
             {/* Token Dialog */}
-            <Dialog 
-                open={isTokenModalOpen} 
+            <Dialog
+                open={isTokenModalOpen}
                 onOpenChange={(open) => {
                     setIsTokenModalOpen(open);
                     if (!open) {
@@ -1744,7 +1753,7 @@ export default function ComandasPage() {
                         <div className="grid grid-cols-3 sm:grid-cols-4 gap-3">
                             <div className="col-span-2 sm:col-span-3 space-y-2 relative">
                                 <Label>Produto</Label>
-                                <Input 
+                                <Input
                                     placeholder="Pesquise o produto..."
                                     value={tokenProductSearch}
                                     onChange={(e) => handleTokenProductSearchChange(e.target.value)}
@@ -1754,8 +1763,8 @@ export default function ComandasPage() {
                                 {isTokenSearchOpen && tokenProductSearch && (
                                     <div className="absolute top-full left-0 w-full mt-1 bg-white border rounded-md shadow-lg z-50 max-h-48 overflow-y-auto">
                                         {allProducts?.filter(p => p.name.toLowerCase().includes(tokenProductSearch.toLowerCase())).map(p => (
-                                            <div 
-                                                key={p.id} 
+                                            <div
+                                                key={p.id}
                                                 className="px-3 py-2 text-sm hover:bg-slate-100 cursor-pointer border-b last:border-0"
                                                 onMouseDown={(e) => {
                                                     e.preventDefault();
@@ -1774,7 +1783,7 @@ export default function ComandasPage() {
                             </div>
                             <div className="col-span-1 space-y-2">
                                 <Label>Valor</Label>
-                                <Input 
+                                <Input
                                     value={tokenSelectedProduct ? tokenSelectedProduct.price.toFixed(2) : "0.00"}
                                     disabled
                                     className="bg-muted text-center px-1 text-xs sm:text-sm"
@@ -1787,7 +1796,7 @@ export default function ComandasPage() {
                                     ? <span className="text-destructive">*</span>
                                     : <span className="text-xs text-muted-foreground font-normal">(Opcional)</span>}
                             </Label>
-                            <Input 
+                            <Input
                                 placeholder={tokenPaymentMethod === 'Crediário' ? 'Ex: Maria da Silva' : 'Nome do cliente (opcional)'}
                                 autoComplete="name"
                                 aria-required={tokenPaymentMethod === 'Crediário'}
@@ -1831,7 +1840,9 @@ export default function ComandasPage() {
                                     <Label htmlFor="token-crediario-installments">Parcelas</Label>
                                     <Select value={String(tokenCrediarioInstallments)} onValueChange={value => setTokenCrediarioInstallments(Number(value))}>
                                         <SelectTrigger id="token-crediario-installments"><SelectValue /></SelectTrigger>
-                                        <SelectContent>{Array.from({ length: 24 }, (_, index) => index + 1).map(count => <SelectItem key={count} value={String(count)}>{count}x</SelectItem>)}</SelectContent>
+                                        <SelectContent>
+                                            {Array.from({ length: 24 }, (_, index) => index + 1).map(count => <SelectItem key={count} value={String(count)}>{count}x</SelectItem>)}
+                                        </SelectContent>
                                     </Select>
                                 </div>
                                 <p className="text-xs text-amber-800 sm:col-span-2">
