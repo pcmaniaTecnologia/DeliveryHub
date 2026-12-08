@@ -137,11 +137,9 @@ service cloud.firestore {
       allow list: if isSuperAdmin()
         || (isSignedIn() && resource.data.ownerId == request.auth.uid)
         || (isSignedIn()
+          && request.auth.token.email_verified == true
           && request.auth.token.email != null
-          && resource.data.email == request.auth.token.email
-          && exists(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid))
-          && get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.companyId == companyId
-          && get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.get('isActive', true) == true);
+          && resource.data.email == request.auth.token.email);
       
       // Allow user to create their own company document.
       allow create: if isOwner(companyId) && request.resource.data.ownerId == request.auth.uid
@@ -160,7 +158,20 @@ service cloud.firestore {
     match /companies/{companyId}/users/{userId} {
       allow get: if (isOwner(userId) && employeeBelongsToCompany(companyId)) || canManageCompany(companyId);
       allow list: if isOwner(companyId) || isCompanyAdmin(companyId) || isSuperAdmin() || hasAccess(companyId, 'settings');
-      allow create: if isSuperAdmin() || (isOwner(companyId) && companyId == request.auth.uid && userId == request.auth.uid);
+      allow create: if isSuperAdmin()
+        || (isOwner(companyId) && companyId == request.auth.uid && userId == request.auth.uid)
+        || (isSignedIn()
+          && userId == request.auth.uid
+          && request.auth.token.email_verified == true
+          && request.resource.data.keys().hasOnly(['id', 'companyId', 'email', 'role', 'access', 'isActive', 'createdAt'])
+          && request.resource.data.id == request.auth.uid
+          && request.resource.data.companyId == companyId
+          && request.resource.data.email == request.auth.token.email
+          && request.resource.data.role == 'admin'
+          && request.resource.data.access is list
+          && request.resource.data.access.hasOnly(['dashboard', 'sales', 'customers', 'orders', 'reports', 'receivables', 'payables', 'comandas', 'products', 'coupons', 'couriers', 'settings', 'resellers'])
+          && request.resource.data.isActive == true
+          && get(/databases/$(database)/documents/companies/$(companyId)).data.email == request.auth.token.email);
       allow update: if resource != null && (canManageCompany(companyId) || (isOwner(userId) && request.resource.data.role == resource.data.role));
       allow delete: if canManageCompany(companyId) && resource != null && userId != companyId;
     }

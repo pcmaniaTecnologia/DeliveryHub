@@ -14,7 +14,8 @@ import {
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { useAuth, useCollection, useDoc, useFirestore, useMemoFirebase } from '@/firebase';
-import { collection, doc, getDoc, getDocs, limit, query, type Timestamp, where } from 'firebase/firestore';
+import { collection, doc, getDoc, getDocs, limit, query, serverTimestamp, setDoc, type Timestamp, where } from 'firebase/firestore';
+import { sendEmailVerification } from 'firebase/auth';
 import { useImpersonation } from '@/context/impersonation-context';
 
 import { Button } from '@/components/ui/button';
@@ -49,6 +50,8 @@ type CompanyData = {
     comandasEnabled?: boolean;
     resellersEnabled?: boolean;
 };
+
+type RecoverableCompany = { id: string; name: string };
 
 const SoundPlayer = () => {
     const { playTrigger } = useNotifications();
@@ -124,6 +127,9 @@ export default function DashboardLayout({
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [loadingTimedOut, setLoadingTimedOut] = useState(false);
   const [companyLookupMessage, setCompanyLookupMessage] = useState<string | null>(null);
+  const [recoverableCompanies, setRecoverableCompanies] = useState<RecoverableCompany[]>([]);
+  const [isRecoveringCompany, setIsRecoveringCompany] = useState(false);
+  const [isSendingVerification, setIsSendingVerification] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -169,6 +175,47 @@ export default function DashboardLayout({
     router.replace('/login');
   };
 
+  const handleRecoverCompanyAccess = async (company: RecoverableCompany) => {
+    if (!firestore || !user?.email || !user.emailVerified || isRecoveringCompany) return;
+    setIsRecoveringCompany(true);
+    try {
+      const membershipRef = doc(firestore, 'companies', company.id, 'users', user.uid);
+      await setDoc(membershipRef, {
+        id: user.uid,
+        companyId: company.id,
+        email: user.email,
+        role: 'admin',
+        access: ['dashboard', 'sales', 'customers', 'orders', 'reports', 'receivables', 'payables', 'comandas', 'products', 'coupons', 'couriers', 'settings', 'resellers'],
+        isActive: true,
+        createdAt: serverTimestamp(),
+      });
+      setLinkedCompanyId(company.id);
+      setRecoverableCompanies([]);
+      setCompanyLookupMessage(null);
+      setLoadingTimedOut(false);
+      toast({ title: 'Acesso recuperado', description: `A conta foi vinculada à empresa ${company.name}.` });
+    } catch (error) {
+      console.error('Não foi possível recuperar o acesso à empresa:', error);
+      setCompanyLookupMessage('O Firebase não autorizou a recuperação. Confirme o e-mail da conta e tente novamente.');
+    } finally {
+      setIsRecoveringCompany(false);
+    }
+  };
+
+  const handleSendVerificationEmail = async () => {
+    if (!user || user.emailVerified || isSendingVerification) return;
+    setIsSendingVerification(true);
+    try {
+      await sendEmailVerification(user);
+      toast({ title: 'E-mail enviado', description: `Enviamos um link de confirmação para ${user.email}.` });
+    } catch (error) {
+      console.error('Não foi possível enviar a confirmação de e-mail:', error);
+      toast({ title: 'Não foi possível enviar o e-mail', description: 'Tente novamente ou confirme o endereço da conta.', variant: 'destructive' });
+    } finally {
+      setIsSendingVerification(false);
+    }
+  };
+
   // When admin impersonates a company, use their ID instead of the logged-in admin's UID
   const directCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
 
@@ -198,6 +245,7 @@ export default function DashboardLayout({
     setIsResolvingLinkedCompany(true);
     setLinkedCompanyId(null);
     setCompanyLookupMessage(null);
+    setRecoverableCompanies([]);
 
     const resolveCompany = async () => {
       try {
@@ -230,25 +278,38 @@ export default function DashboardLayout({
           }
         }
 
-        // Legacy company records can be keyed by an ID different from the
-        // owner's UID. Search by the signed-in email, then require an active
-        // membership for this exact UID before accepting the company.
         let emailLookupFailed = false;
         if (user.email) {
           try {
+            await user.reload();
+            await user.getIdToken(true);
+            if (!user.emailVerified) {
+              if (!cancelled) setCompanyLookupMessage('Confirme o e-mail desta conta para recuperar o acesso à empresa. Depois, volte aqui e tente novamente.');
+              return;
+            }
+
             const emailCompanies = await getDocs(query(
               collection(firestore, 'companies'),
               where('email', '==', user.email.trim().toLowerCase()),
               limit(10),
             ));
+            const recoverable: RecoverableCompany[] = [];
             for (const company of emailCompanies.docs) {
               const membership = await getDoc(doc(firestore, 'companies', company.id, 'users', user.uid));
               const membershipData = membership.data();
-              if (membership.exists() && membershipData?.companyId === company.id && membershipData.isActive !== false
-                && (membershipData.role === 'admin' || company.data().ownerId === user.uid)) {
+              if (membership.exists() && membershipData?.companyId === company.id && membershipData.isActive !== false) {
                 if (!cancelled) setLinkedCompanyId(company.id);
                 return;
               }
+              if (!membership.exists() && company.data().email === user.email) {
+                recoverable.push({ id: company.id, name: typeof company.data().name === 'string' ? company.data().name : 'Empresa sem nome' });
+              }
+            }
+            if (!cancelled) {
+              setRecoverableCompanies(recoverable);
+              setCompanyLookupMessage(recoverable.length
+                ? 'Encontramos uma empresa cadastrada com o e-mail confirmado. Confirme abaixo se é a sua empresa para recuperar o acesso.'
+                : `Não encontramos um vínculo ativo para ${user.email}. Confira se esse é o e-mail cadastrado na empresa.`);
             }
           } catch (error) {
             emailLookupFailed = true;
@@ -256,10 +317,10 @@ export default function DashboardLayout({
           }
         }
 
-        if (!cancelled) {
-          setCompanyLookupMessage(emailLookupFailed
-            ? 'O Firebase não permitiu localizar a empresa vinculada a esta conta. Verifique as permissões e tente novamente.'
-            : 'Esta conta não possui um vínculo ativo de administrador com uma empresa. Entre com a conta proprietária ou peça ao suporte para corrigir o vínculo.');
+        if (!cancelled && emailLookupFailed) {
+          setCompanyLookupMessage('O Firebase não permitiu localizar a empresa vinculada a esta conta. Verifique as permissões e tente novamente.');
+        } else if (!cancelled && !user.email) {
+          setCompanyLookupMessage('Esta conta não possui um e-mail confirmado para recuperar o acesso à empresa.');
         }
       } catch (error) {
         console.error('Não foi possível localizar a empresa da conta:', error);
@@ -449,8 +510,30 @@ export default function DashboardLayout({
                   ? `O Firebase não conseguiu carregar ${pendingDashboardSteps.join(', ') || 'os dados da conta'}. Verifique sua conexão e as permissões da conta.`
                   : `O carregamento excedeu o tempo esperado${pendingDashboardSteps.length ? ` ao buscar: ${pendingDashboardSteps.join(', ')}` : ''}. Verifique sua conexão e tente novamente.`)}
               </p>
+              <p className="text-xs text-muted-foreground">Conta conectada: {user?.email || 'sem e-mail'}</p>
             </div>
           </div>
+          {recoverableCompanies.length > 0 && (
+            <div className="mt-5 space-y-3 rounded-lg border bg-muted/40 p-4">
+              <p className="text-sm font-medium">Confirme qual empresa deve ser vinculada a esta conta:</p>
+              {recoverableCompanies.map(company => (
+                <div key={company.id} className="flex flex-wrap items-center justify-between gap-3 rounded-md bg-background p-3">
+                  <span className="font-medium">{company.name}</span>
+                  <Button onClick={() => void handleRecoverCompanyAccess(company)} disabled={isRecoveringCompany}>
+                    {isRecoveringCompany ? 'Vinculando...' : 'Confirmar acesso de administrador'}
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
+          {user && !user.emailVerified && (
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-4">
+              <p className="text-sm">Confirme o e-mail da conta para recuperar o vínculo da empresa.</p>
+              <Button variant="outline" onClick={() => void handleSendVerificationEmail()} disabled={isSendingVerification}>
+                {isSendingVerification ? 'Enviando...' : 'Enviar confirmação'}
+              </Button>
+            </div>
+          )}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
             <Button variant="outline" onClick={handleReturnToLogin}>Voltar ao login</Button>
             <Button onClick={handleReloadPage}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button>
