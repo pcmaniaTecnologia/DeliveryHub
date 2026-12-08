@@ -230,21 +230,36 @@ export default function DashboardLayout({
           }
         }
 
-        // Recover legacy owner/admin accounts whose company record was saved
-        // under a different ID or without ownerId. The server verifies the
-        // Firebase token and the user's company membership before returning an ID.
-        const idToken = await user.getIdToken();
-        const response = await fetch('/api/dashboard-company', {
-          headers: { Authorization: `Bearer ${idToken}` },
-          cache: 'no-store',
-        });
-        if (response.ok) {
-          const result = await response.json() as { companyId?: unknown };
-          if (typeof result.companyId === 'string' && !cancelled) setLinkedCompanyId(result.companyId);
-        } else if (!cancelled) {
-          setCompanyLookupMessage(response.status === 404
-            ? 'A conta conectada não tem um vínculo ativo de administrador com uma empresa. Entre com a conta proprietária correta ou peça ao suporte para corrigir o vínculo.'
-            : `O servidor não conseguiu validar o vínculo da empresa (erro ${response.status}). Tente novamente mais tarde ou informe esse código ao suporte.`);
+        // Legacy company records can be keyed by an ID different from the
+        // owner's UID. Search by the signed-in email, then require an active
+        // membership for this exact UID before accepting the company.
+        let emailLookupFailed = false;
+        if (user.email) {
+          try {
+            const emailCompanies = await getDocs(query(
+              collection(firestore, 'companies'),
+              where('email', '==', user.email.trim().toLowerCase()),
+              limit(10),
+            ));
+            for (const company of emailCompanies.docs) {
+              const membership = await getDoc(doc(firestore, 'companies', company.id, 'users', user.uid));
+              const membershipData = membership.data();
+              if (membership.exists() && membershipData?.companyId === company.id && membershipData.isActive !== false
+                && (membershipData.role === 'admin' || company.data().ownerId === user.uid)) {
+                if (!cancelled) setLinkedCompanyId(company.id);
+                return;
+              }
+            }
+          } catch (error) {
+            emailLookupFailed = true;
+            console.warn('Não foi possível localizar a empresa pelo e-mail da conta:', error);
+          }
+        }
+
+        if (!cancelled) {
+          setCompanyLookupMessage(emailLookupFailed
+            ? 'O Firebase não permitiu localizar a empresa vinculada a esta conta. Verifique as permissões e tente novamente.'
+            : 'Esta conta não possui um vínculo ativo de administrador com uma empresa. Entre com a conta proprietária ou peça ao suporte para corrigir o vínculo.');
         }
       } catch (error) {
         console.error('Não foi possível localizar a empresa da conta:', error);
