@@ -13,7 +13,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { format } from 'date-fns';
-import { useCollection, useDoc, useFirestore, useMemoFirebase } from '@/firebase';
+import { useAuth, useCollection, useDoc, useFirestore, useMemoFirebase } from '@/firebase';
 import { collection, doc, getDoc, getDocs, limit, query, type Timestamp, where } from 'firebase/firestore';
 import { useImpersonation } from '@/context/impersonation-context';
 
@@ -115,6 +115,7 @@ export default function DashboardLayout({
   children: React.ReactNode;
 }) {
   const { user, isUserLoading } = useUser();
+  const auth = useAuth();
   const router = useRouter();
   const pathname = usePathname();
   const firestore = useFirestore();
@@ -155,6 +156,17 @@ export default function DashboardLayout({
 
   const handleReloadPage = () => {
     window.location.reload();
+  };
+
+  const handleReturnToLogin = async () => {
+    try {
+      // The login page redirects authenticated accounts back to the dashboard.
+      // Sign out first so this recovery action can actually open the login form.
+      await auth.signOut();
+    } catch (error) {
+      console.error('Não foi possível encerrar a sessão antes do login:', error);
+    }
+    router.replace('/login');
   };
 
   // When admin impersonates a company, use their ID instead of the logged-in admin's UID
@@ -425,7 +437,7 @@ export default function DashboardLayout({
             </div>
           </div>
           <div className="mt-5 flex flex-wrap justify-end gap-2">
-            <Button variant="outline" onClick={() => router.push('/login')}>Voltar ao login</Button>
+            <Button variant="outline" onClick={handleReturnToLogin}>Voltar ao login</Button>
             <Button onClick={handleReloadPage}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button>
           </div>
         </section>
