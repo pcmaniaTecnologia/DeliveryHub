@@ -444,7 +444,9 @@ export default function DashboardPage() {
   const totalReceived = salesByPaymentMethod.cash + salesByPaymentMethod.pix
     + salesByPaymentMethod.credit + salesByPaymentMethod.debit;
 
-  const isLoading = isUserLoading || (!!access?.some(area => ['dashboard', 'orders', 'sales', 'comandas'].includes(area)) && isLoadingOrders) || isLoadingAdmin || isLoadingProducts;
+  // Dashboard cards have safe empty-state fallbacks. Keep ancillary Firestore
+  // reads (orders, products and admin role) from trapping the entire page in a spinner.
+  const isLoading = isUserLoading;
 
   const dateRangeLabel = useMemo(() => {
     if (!dateRange?.from) return '';

@@ -361,8 +361,18 @@ export default function DashboardLayout({
 }, [companyData]);
 
 
-  const isDashboardLoading = isUserLoading || isLoadingOwnCompany || isResolvingLinkedCompany || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || (!isImpersonating && !ownCompanyData && !linkedCompanyId);
-  const dashboardLoadError = ownCompanyError || companyError || adminError || membershipError || ordersError;
+  // Orders and the optional admin role only feed badges/navigation. They must
+  // not hold the whole dashboard hostage when Firestore is slow or denies them.
+  const isDashboardLoading = isUserLoading || isLoadingOwnCompany || isResolvingLinkedCompany || isLoadingCompany || !user || isLoadingMembership || (!isImpersonating && !ownCompanyData && !linkedCompanyId);
+  const dashboardLoadError = ownCompanyError || companyError || membershipError;
+  const pendingDashboardSteps = [
+    ...(isUserLoading ? ['autenticação'] : []),
+    ...(isLoadingOwnCompany ? ['perfil da empresa'] : []),
+    ...(isResolvingLinkedCompany ? ['localização da empresa vinculada'] : []),
+    ...(isLoadingCompany ? ['dados da empresa'] : []),
+    ...(isLoadingMembership ? ['permissões da conta'] : []),
+    ...(!isImpersonating && !ownCompanyData && !linkedCompanyId && !isResolvingLinkedCompany ? ['vínculo da conta com a empresa'] : []),
+  ];
 
   useEffect(() => {
     if (!isDashboardLoading) {
@@ -388,8 +398,8 @@ export default function DashboardLayout({
               <h1 className="text-lg font-semibold">Não foi possível carregar o sistema</h1>
               <p className="text-sm text-muted-foreground">
                 {dashboardLoadError
-                  ? 'O Firebase não conseguiu carregar os dados da conta. Verifique sua conexão e tente novamente. Se o erro persistir, fale com o suporte.'
-                  : 'O carregamento excedeu o tempo esperado. Verifique sua conexão com a internet e tente novamente.'}
+                  ? `O Firebase não conseguiu carregar ${pendingDashboardSteps.join(', ') || 'os dados da conta'}. Verifique sua conexão e as permissões da conta.`
+                  : `O carregamento excedeu o tempo esperado${pendingDashboardSteps.length ? ` ao buscar: ${pendingDashboardSteps.join(', ')}` : ''}. Verifique sua conexão e tente novamente.`}
               </p>
             </div>
           </div>
