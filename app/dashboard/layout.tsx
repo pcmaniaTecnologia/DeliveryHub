@@ -122,6 +122,7 @@ export default function DashboardLayout({
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [loadingTimedOut, setLoadingTimedOut] = useState(false);
+  const [companyLookupMessage, setCompanyLookupMessage] = useState<string | null>(null);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -184,6 +185,7 @@ export default function DashboardLayout({
     let cancelled = false;
     setIsResolvingLinkedCompany(true);
     setLinkedCompanyId(null);
+    setCompanyLookupMessage(null);
 
     const resolveCompany = async () => {
       try {
@@ -227,9 +229,14 @@ export default function DashboardLayout({
         if (response.ok) {
           const result = await response.json() as { companyId?: unknown };
           if (typeof result.companyId === 'string' && !cancelled) setLinkedCompanyId(result.companyId);
+        } else if (!cancelled) {
+          setCompanyLookupMessage(response.status === 404
+            ? 'A conta conectada não tem um vínculo ativo de administrador com uma empresa. Entre com a conta proprietária correta ou peça ao suporte para corrigir o vínculo.'
+            : `O servidor não conseguiu validar o vínculo da empresa (erro ${response.status}). Tente novamente mais tarde ou informe esse código ao suporte.`);
         }
       } catch (error) {
         console.error('Não foi possível localizar a empresa da conta:', error);
+        if (!cancelled) setCompanyLookupMessage('Não foi possível consultar o vínculo da empresa. Verifique a conexão com a internet e tente novamente.');
       } finally {
         if (!cancelled) setIsResolvingLinkedCompany(false);
       }
@@ -411,9 +418,9 @@ export default function DashboardLayout({
             <div className="space-y-2">
               <h1 className="text-lg font-semibold">Não foi possível carregar o sistema</h1>
               <p className="text-sm text-muted-foreground">
-                {dashboardLoadError
+                {companyLookupMessage || (dashboardLoadError
                   ? `O Firebase não conseguiu carregar ${pendingDashboardSteps.join(', ') || 'os dados da conta'}. Verifique sua conexão e as permissões da conta.`
-                  : `O carregamento excedeu o tempo esperado${pendingDashboardSteps.length ? ` ao buscar: ${pendingDashboardSteps.join(', ')}` : ''}. Verifique sua conexão e tente novamente.`}
+                  : `O carregamento excedeu o tempo esperado${pendingDashboardSteps.length ? ` ao buscar: ${pendingDashboardSteps.join(', ')}` : ''}. Verifique sua conexão e tente novamente.`)}
               </p>
             </div>
           </div>
