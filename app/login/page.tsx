@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { LoadingScreen } from '@/components/LoadingScreen';
-import { useUser, useAuth, initiateEmailSignIn } from '@/firebase';
+import { useUser, useAuth, useFirestore, useMemoFirebase, useDoc, initiateEmailSignIn } from '@/firebase';
+import { doc } from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 
 import { Input } from '@/components/ui/input';
@@ -17,20 +18,28 @@ export default function LoginPage() {
   const { user, isUserLoading } = useUser();
   const router = useRouter();
   const auth = useAuth();
+  const firestore = useFirestore();
   const { toast } = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
+  const adminRoleRef = useMemoFirebase(() => {
+    if (!firestore || !user?.uid || user.isAnonymous) return null;
+    return doc(firestore, 'roles_admin', user.uid);
+  }, [firestore, user?.uid, user?.isAnonymous]);
+  const { data: adminRole, isLoading: isAdminRoleLoading } = useDoc(adminRoleRef);
+
   useEffect(() => {
     if (!isUserLoading && user) {
       if (user.isAnonymous) {
         auth?.signOut();
-      } else {
-        router.push('/dashboard');
+      } else if (!isAdminRoleLoading) {
+        // Super admins have no single company dashboard to load.
+        router.replace(adminRole ? '/admin' : '/dashboard');
       }
     }
-  }, [user, isUserLoading, router, auth]);
+  }, [user, isUserLoading, isAdminRoleLoading, adminRole, router, auth]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
