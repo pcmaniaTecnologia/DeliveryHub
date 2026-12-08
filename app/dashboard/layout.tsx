@@ -8,6 +8,7 @@ import {
   Package2,
   VolumeX,
   AlertTriangle,
+  AlertCircle,
   Download,
   RefreshCw,
 } from 'lucide-react';
@@ -119,6 +120,7 @@ export default function DashboardLayout({
   const { isImpersonating, impersonatedCompanyId, impersonatedCompanyName, stopImpersonation } = useImpersonation();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [loadingTimedOut, setLoadingTimedOut] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
@@ -160,7 +162,7 @@ export default function DashboardLayout({
     if (!firestore || !user?.uid || isImpersonating) return null;
     return doc(firestore, 'companies', user.uid);
   }, [firestore, user?.uid, isImpersonating]);
-  const { data: ownCompanyData, isLoading: isLoadingOwnCompany } = useDoc<CompanyData>(ownCompanyRef);
+  const { data: ownCompanyData, isLoading: isLoadingOwnCompany, error: ownCompanyError } = useDoc<CompanyData>(ownCompanyRef);
 
   const [employeeCompanyId, setEmployeeCompanyId] = useState<string | null>(null);
   useEffect(() => {
@@ -189,7 +191,7 @@ export default function DashboardLayout({
     return doc(firestore, 'companies', effectiveCompanyId);
   }, [firestore, effectiveCompanyId]);
 
-  const { data: companyData, isLoading: isLoadingCompany } = useDoc<CompanyData>(companyRef);
+  const { data: companyData, isLoading: isLoadingCompany, error: companyError } = useDoc<CompanyData>(companyRef);
 
   useEffect(() => {
     if (!isLoadingCompany && companyData && !companyData.resellersEnabled && (pathname === '/dashboard/resellers' || pathname.startsWith('/dashboard/resellers/'))) {
@@ -202,13 +204,13 @@ export default function DashboardLayout({
     return doc(firestore, 'roles_admin', user.uid);
   }, [firestore, user?.uid]);
 
-  const { data: adminData, isLoading: isLoadingAdmin } = useDoc(adminRef);
+  const { data: adminData, isLoading: isLoadingAdmin, error: adminError } = useDoc(adminRef);
 
   const membershipRef = useMemoFirebase(() => {
     if (!firestore || !user?.uid || !effectiveCompanyId || isImpersonating || effectiveCompanyId === user.uid) return null;
     return doc(firestore, `companies/${effectiveCompanyId}/users/${user.uid}`);
   }, [firestore, user?.uid, effectiveCompanyId, isImpersonating]);
-  const { data: linkedMembershipData, isLoading: isLoadingMembership } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(membershipRef);
+  const { data: linkedMembershipData, isLoading: isLoadingMembership, error: membershipError } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(membershipRef);
   const membershipData = effectiveCompanyId === user?.uid ? null : linkedMembershipData;
   const isCompanyOwner = !isImpersonating && user?.uid === effectiveCompanyId;
   const isRestrictedEmployee = !isImpersonating && !isCompanyOwner && !!effectiveCompanyId;
@@ -238,7 +240,7 @@ export default function DashboardLayout({
     );
   }, [firestore, effectiveCompanyId, canReadDashboardOrders]);
 
-  const { data: allOrders, isLoading: isLoadingAllOrders } = useCollection<Order>(allOrdersRef);
+  const { data: allOrders, isLoading: isLoadingAllOrders, error: ordersError } = useCollection<Order>(allOrdersRef);
   
   const newOrdersCount = useMemo(() => {
     if (!allOrders) return 0;
@@ -318,8 +320,45 @@ export default function DashboardLayout({
 }, [companyData]);
 
 
-  if (isUserLoading || isLoadingOwnCompany || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || (!isImpersonating && !ownCompanyData && !employeeCompanyId)) {
+  const isDashboardLoading = isUserLoading || isLoadingOwnCompany || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || (!isImpersonating && !ownCompanyData && !employeeCompanyId);
+  const dashboardLoadError = ownCompanyError || companyError || adminError || membershipError || ordersError;
+
+  useEffect(() => {
+    if (!isDashboardLoading) {
+      setLoadingTimedOut(false);
+      return;
+    }
+
+    const timeout = window.setTimeout(() => setLoadingTimedOut(true), 15000);
+    return () => window.clearTimeout(timeout);
+  }, [isDashboardLoading]);
+
+  if (isDashboardLoading && !loadingTimedOut) {
     return <LoadingScreen />;
+  }
+
+  if (isDashboardLoading) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background p-6">
+        <section role="alert" className="w-full max-w-lg rounded-xl border bg-card p-6 text-card-foreground shadow-lg">
+          <div className="flex items-start gap-3">
+            <AlertCircle className="mt-1 h-6 w-6 shrink-0 text-destructive" />
+            <div className="space-y-2">
+              <h1 className="text-lg font-semibold">Não foi possível carregar o sistema</h1>
+              <p className="text-sm text-muted-foreground">
+                {dashboardLoadError
+                  ? 'O Firebase não conseguiu carregar os dados da conta. Verifique sua conexão e tente novamente. Se o erro persistir, fale com o suporte.'
+                  : 'O carregamento excedeu o tempo esperado. Verifique sua conexão com a internet e tente novamente.'}
+              </p>
+            </div>
+          </div>
+          <div className="mt-5 flex flex-wrap justify-end gap-2">
+            <Button variant="outline" onClick={() => router.push('/login')}>Voltar ao login</Button>
+            <Button onClick={handleReloadPage}><RefreshCw className="mr-2 h-4 w-4" />Tentar novamente</Button>
+          </div>
+        </section>
+      </main>
+    );
   }
 
   return (
