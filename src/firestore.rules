@@ -132,9 +132,16 @@ service cloud.firestore {
     match /companies/{companyId} {
       // Public can read for menu pages.
       allow get: if true;
-      // Admins can list all companies; owners may query only their own companies.
-      // The client must constrain this query with ownerId == request.auth.uid.
-      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
+      // Admins can list all companies; owners may query by UID or account email.
+      // Email lookup also requires an active membership document for that UID.
+      allow list: if isSuperAdmin()
+        || (isSignedIn() && resource.data.ownerId == request.auth.uid)
+        || (isSignedIn()
+          && request.auth.token.email != null
+          && resource.data.email == request.auth.token.email
+          && exists(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid))
+          && get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.companyId == companyId
+          && get(/databases/$(database)/documents/companies/$(companyId)/users/$(request.auth.uid)).data.get('isActive', true) == true);
       
       // Allow user to create their own company document.
       allow create: if isOwner(companyId) && request.resource.data.ownerId == request.auth.uid
