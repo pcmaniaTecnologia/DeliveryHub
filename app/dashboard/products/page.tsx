@@ -58,7 +58,7 @@ import { Switch } from '@/components/ui/switch';
 import { useUser, useFirestore, useCollection, useMemoFirebase, addDocument, deleteDocument, updateDocument } from '@/firebase';
 import { useImpersonation } from '@/context/impersonation-context';
 import { useDashboardCompany } from '../layout';
-import { collection, doc, writeBatch, query, where, getDocs } from 'firebase/firestore';
+import { collection, doc, writeBatch, query, where, getDocs, deleteField } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import {
   AlertDialog,
@@ -322,12 +322,21 @@ export default function ProductsPage() {
         }
     }
 
+      // Firestore rejects undefined values. Optional prices are omitted on create
+      // and explicitly removed when an existing value is cleared during editing.
+      const definedValues = Object.fromEntries(
+        Object.entries(values).filter(([, value]) => value !== undefined)
+      );
       const productData = {
-      ...values,
-      imageUrl: finalImageUrl,
-      companyId: effectiveCompanyId,
-      imageUrls: finalImageUrl ? [finalImageUrl] : [],
-    };
+        ...definedValues,
+        ...(editingProduct ? {
+          costPrice: values.costPrice === undefined ? deleteField() : values.costPrice,
+          resalePrice: values.resalePrice === undefined ? deleteField() : values.resalePrice,
+        } : {}),
+        imageUrl: finalImageUrl,
+        companyId: effectiveCompanyId,
+        imageUrls: finalImageUrl ? [finalImageUrl] : [],
+      };
     
       let savePromise: Promise<unknown>;
       if (editingProduct) {
@@ -394,9 +403,12 @@ export default function ProductsPage() {
       setEditingProduct(null);
     } catch (error) {
       console.error('Erro ao salvar produto:', error);
-      const description = error instanceof Error && error.message.startsWith('O salvamento demorou')
-        ? `${error.message} Confira a conexão e tente novamente.`
-        : 'Não foi possível salvar o produto. Confira sua conexão e suas permissões e tente novamente.';
+      const firebaseError = error as { code?: string; message?: string };
+      const description = firebaseError.message?.startsWith('O salvamento demorou')
+        ? `${firebaseError.message} Confira a conexão e tente novamente.`
+        : firebaseError.code === 'permission-denied'
+          ? 'O Firestore negou a gravação. Confira se sua conta tem acesso à edição de produtos nesta empresa.'
+          : firebaseError.message || 'Confira sua conexão e as permissões da conta e tente novamente.';
       toast({ variant: 'destructive', title: 'Erro ao salvar produto', description });
     } finally {
         setIsSaving(false);
