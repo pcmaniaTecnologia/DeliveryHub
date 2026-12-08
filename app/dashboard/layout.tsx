@@ -207,12 +207,26 @@ export default function DashboardLayout({
         }
 
         const employeeMembership = await getDoc(doc(firestore, 'employeeMemberships', user.uid));
-        if (!employeeMembership.exists() || typeof employeeMembership.data().companyId !== 'string') return;
+        if (employeeMembership.exists() && typeof employeeMembership.data().companyId === 'string') {
+          const companyId = employeeMembership.data().companyId as string;
+          const membership = await getDoc(doc(firestore, 'companies', companyId, 'users', user.uid));
+          if (membership.exists() && membership.data().companyId === companyId && membership.data().isActive !== false && !cancelled) {
+            setLinkedCompanyId(companyId);
+            return;
+          }
+        }
 
-        const companyId = employeeMembership.data().companyId as string;
-        const membership = await getDoc(doc(firestore, 'companies', companyId, 'users', user.uid));
-        if (membership.exists() && membership.data().companyId === companyId && membership.data().isActive !== false && !cancelled) {
-          setLinkedCompanyId(companyId);
+        // Recover legacy owner/admin accounts whose company record was saved
+        // under a different ID or without ownerId. The server verifies the
+        // Firebase token and the user's company membership before returning an ID.
+        const idToken = await user.getIdToken();
+        const response = await fetch('/api/dashboard-company', {
+          headers: { Authorization: `Bearer ${idToken}` },
+          cache: 'no-store',
+        });
+        if (response.ok) {
+          const result = await response.json() as { companyId?: unknown };
+          if (typeof result.companyId === 'string' && !cancelled) setLinkedCompanyId(result.companyId);
         }
       } catch (error) {
         console.error('Não foi possível localizar a empresa da conta:', error);
@@ -253,7 +267,7 @@ export default function DashboardLayout({
   }, [firestore, user?.uid, effectiveCompanyId, isImpersonating]);
   const { data: linkedMembershipData, isLoading: isLoadingMembership, error: membershipError } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(membershipRef);
   const membershipData = effectiveCompanyId === user?.uid ? null : linkedMembershipData;
-  const isCompanyOwner = !isImpersonating && (user?.uid === effectiveCompanyId || companyData?.ownerId === user?.uid);
+  const isCompanyOwner = !isImpersonating && (user?.uid === effectiveCompanyId || companyData?.ownerId === user?.uid || membershipData?.role === 'admin');
   const isRestrictedEmployee = !isImpersonating && !isCompanyOwner && !!effectiveCompanyId;
   const allowedAccess = isRestrictedEmployee ? (membershipData?.access || []) : null;
   const restrictedTarget = allowedAccess?.includes('dashboard') ? '/dashboard' : (allowedAccess?.[0] ? `/dashboard/${allowedAccess[0]}` : '/login');
