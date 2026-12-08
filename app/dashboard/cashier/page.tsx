@@ -72,6 +72,7 @@ type CashTransaction = {
   timestamp: Timestamp;
   orderId?: string;
   paymentMethod?: string;
+  source?: string;
 };
 
 export default function CashierPage() {
@@ -366,7 +367,7 @@ export default function CashierPage() {
     const formatCurrency = (value: number) => `R$ ${value.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 
     let rowsHtml = transactions.map(t => {
-      const typeLabel = t.type === 'withdrawal' ? 'Sangria' : t.type === 'deposit' ? 'Reforço' : t.type === 'opening' ? 'Abertura' : 'Venda';
+      const typeLabel = t.source === 'reseller_settlement' ? 'Acerto de revendedor' : t.type === 'withdrawal' ? 'Sangria' : t.type === 'deposit' ? 'Reforço' : t.type === 'opening' ? 'Abertura' : 'Venda';
       const typeColor = t.type === 'withdrawal' ? '#e11d48' : '#16a34a';
       const sign = t.type === 'withdrawal' ? '-' : '+';
       const timeStr = t.timestamp?.toDate ? format(t.timestamp.toDate(), 'HH:mm') : '--:--';
@@ -1071,7 +1072,7 @@ export default function CashierPage() {
                                     t.type === 'sale' && "text-emerald-600 bg-emerald-50"
                                 )}
                               >
-                                {t.type === 'withdrawal' ? 'Sangria' :
+                                {t.source === 'reseller_settlement' ? 'Acerto revendedor' : t.type === 'withdrawal' ? 'Sangria' :
                                  t.type === 'deposit' ? 'Reforço' :
                                  t.type === 'opening' ? 'Abertura' : 'Venda'}
                               </Badge>

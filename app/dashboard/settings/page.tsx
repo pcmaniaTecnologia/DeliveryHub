@@ -135,6 +135,7 @@ const employeeAccessOptions = [
   { id: 'products', label: 'Produtos' },
   { id: 'coupons', label: 'Cupons' },
   { id: 'couriers', label: 'Entregadores' },
+  { id: 'resellers', label: 'Revendedores' },
   { id: 'settings', label: 'Configurações' },
 ];
 
@@ -156,6 +157,7 @@ type CompanySettingsData = {
     averagePrepTime?: number;
     numberOfTables?: number;
     comandasEnabled?: boolean;
+    resellersEnabled?: boolean;
     ownerId?: string;
     planId?: string;
     isActive?: boolean;
@@ -571,6 +573,7 @@ export default function SettingsPage() {
   const [menuLink, setMenuLink] = useState('');
   const [waiterLink, setWaiterLink] = useState('');
   const [comandasEnabled, setComandasEnabled] = useState(true);
+  const [resellersEnabled, setResellersEnabled] = useState(false);
   const [pixKey, setPixKey] = useState('');
   const [paymentMethods, setPaymentMethods] = useState<PaymentMethods>({
     cash: true,
@@ -614,6 +617,7 @@ export default function SettingsPage() {
       setAveragePrepTime(companyData.averagePrepTime || 30);
       setNumberOfTables(companyData.numberOfTables || 0);
       setComandasEnabled(companyData.comandasEnabled ?? true);
+      setResellersEnabled(companyData.resellersEnabled ?? false);
       if (companyData.themeColors) {
         try {
           const colors = JSON.parse(companyData.themeColors);
@@ -746,6 +750,29 @@ export default function SettingsPage() {
         });
     } finally {
         setIsSaving(false);
+    }
+  };
+
+  const handleSaveResellersEnabled = async () => {
+    if (!firestore || !user) return;
+    const targetCompanyId = settingsCompanyId || user.uid;
+    const targetCompanyRef = doc(firestore, 'companies', targetCompanyId);
+    setIsSaving(true);
+    try {
+      await setDocument(targetCompanyRef, {
+        resellersEnabled,
+        ...(targetCompanyId === user.uid ? { ownerId: user.uid } : {}),
+      }, { merge: true });
+      toast({ title: 'Configuração salva', description: resellersEnabled ? 'Revendedores foi ativado no menu.' : 'Revendedores foi desativado no menu.' });
+    } catch (error) {
+      console.error('Erro ao salvar configuração de revendedores:', error);
+      toast({
+        title: 'Erro ao salvar a configuração de revendedores.',
+        description: error instanceof Error ? error.message : 'Confira sua conexão e as permissões do Firestore.',
+        variant: 'destructive',
+      });
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -1113,6 +1140,7 @@ export default function SettingsPage() {
           <TabsTrigger value="notifications">Mensagens</TabsTrigger>
           <TabsTrigger value="waiters">Garçons</TabsTrigger>
           <TabsTrigger value="employees">Funcionários</TabsTrigger>
+          <TabsTrigger value="resellers">Revendedores</TabsTrigger>
           <TabsTrigger value="subscription">Assinatura</TabsTrigger>
         </TabsList>
 
@@ -1235,6 +1263,30 @@ export default function SettingsPage() {
             </CardContent>
             <CardFooter>
               <Button onClick={handleSaveChanges} disabled={isLoading || isSaving}>
+                {isSaving ? 'Salvando...' : 'Salvar Alterações'}
+              </Button>
+            </CardFooter>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="resellers">
+          <Card>
+            <CardHeader>
+              <CardTitle>Opção de Revendedores</CardTitle>
+              <CardDescription>Ative ou desative o gerenciamento de revendedores no menu da sua empresa.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="flex flex-row items-center justify-between rounded-lg border p-4 bg-primary/5 border-primary/20">
+                <div className="space-y-0.5">
+                  <Label className="text-base font-bold" htmlFor="resellers-enabled-settings">Ativar Revendedores</Label>
+                  <p className="text-sm text-muted-foreground">Quando ativado, a opção Revendedores aparece no menu principal.</p>
+                </div>
+                <Switch id="resellers-enabled-settings" checked={resellersEnabled} onCheckedChange={setResellersEnabled} disabled={isLoading} />
+              </div>
+              <p className="mt-3 text-xs text-muted-foreground">A opção aparece no menu quando estiver ativada.</p>
+            </CardContent>
+            <CardFooter>
+              <Button onClick={handleSaveResellersEnabled} disabled={isLoading || isSaving}>
                 {isSaving ? 'Salvando...' : 'Salvar Alterações'}
               </Button>
             </CardFooter>

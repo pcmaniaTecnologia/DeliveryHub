@@ -37,8 +37,9 @@ service cloud.firestore {
     }
     
     function isCompanyOwner(companyId) {
-      return isSignedIn()
-        && get(/databases/$(database)/documents/companies/$(companyId)).data.ownerId == request.auth.uid;
+      return isOwner(companyId)
+        || (isSignedIn()
+          && get(/databases/$(database)/documents/companies/$(companyId)).data.ownerId == request.auth.uid);
     }
     
     function isCompanyAdmin(companyId) {
@@ -105,7 +106,7 @@ service cloud.firestore {
       // Allow update if user is the owner OR is a super admin.
       allow update: if (isOwner(companyId) && request.resource.data.ownerId == request.auth.uid
                         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['showcaseEnabled']))
-                    || (isCompanyMember(companyId) && hasAccess(companyId, 'settings') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['themeColors', 'soundNotificationEnabled', 'autoPrintEnabled']))
+                    || (isCompanyMember(companyId) && hasAccess(companyId, 'settings') && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['themeColors', 'soundNotificationEnabled', 'autoPrintEnabled', 'resellersEnabled']))
                     || isSuperAdmin();
       
       // Allow delete if user is the owner OR is a super admin.
@@ -130,6 +131,11 @@ service cloud.firestore {
                     && (hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas'))
                     && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock'])
                     && request.resource.data.stock < resource.data.stock;
+      // Reseller withdrawals and returns adjust stock without granting product editing access.
+      allow update: if resource != null
+                    && hasAccess(companyId, 'resellers')
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stock'])
+                    && request.resource.data.stock >= 0;
       // Permite que usuários logados votem
       allow update: if isLoggedUser() 
                     && resource != null
@@ -184,6 +190,25 @@ service cloud.firestore {
       allow delete: if hasAccess(companyId, 'settings') && resource != null;
     }
 
+    match /companies/{companyId}/resellers/{resellerId} {
+      allow read: if hasAccess(companyId, 'resellers');
+      allow create: if hasAccess(companyId, 'resellers') && request.resource.data.companyId == companyId;
+      allow update: if hasAccess(companyId, 'resellers') && resource != null && request.resource.data.companyId == resource.data.companyId;
+      allow delete: if hasAccess(companyId, 'resellers') && resource != null;
+    }
+
+    match /companies/{companyId}/resellerWithdrawals/{withdrawalId} {
+      allow read: if hasAccess(companyId, 'resellers');
+      allow create: if hasAccess(companyId, 'resellers') && request.resource.data.companyId == companyId;
+      allow update, delete: if hasAccess(companyId, 'resellers') && resource != null;
+    }
+
+    match /companies/{companyId}/resellerSettlements/{settlementId} {
+      allow read: if hasAccess(companyId, 'resellers');
+      allow create: if hasAccess(companyId, 'resellers') && request.resource.data.companyId == companyId;
+      allow update, delete: if false;
+    }
+
     match /companies/{companyId}/couriers/{courierId} {
       allow read: if true;
       allow create: if hasAccess(companyId, 'couriers');
@@ -201,6 +226,7 @@ service cloud.firestore {
 
     match /companies/{companyId}/cashier_sessions/{sessionId} {
       allow get, list: if hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas');
+      allow get, list: if hasAccess(companyId, 'resellers') && resource.data.status == 'open';
       allow create: if hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas');
       allow update: if (hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')) && resource != null;
       allow delete: if (isOwner(companyId) || isSuperAdmin()) && resource != null;
@@ -209,6 +235,12 @@ service cloud.firestore {
     match /companies/{companyId}/cashier_transactions/{transactionId} {
       allow get, list: if hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas');
       allow create: if hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas');
+      allow create: if hasAccess(companyId, 'resellers')
+                    && request.resource.data.companyId == companyId
+                    && request.resource.data.type == 'deposit'
+                    && request.resource.data.source == 'reseller_settlement'
+                    && exists(/databases/$(database)/documents/companies/$(companyId)/cashier_sessions/$(request.resource.data.sessionId))
+                    && get(/databases/$(database)/documents/companies/$(companyId)/cashier_sessions/$(request.resource.data.sessionId)).data.status == 'open';
       allow update: if (hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')) && resource != null;
       allow delete: if (isOwner(companyId) || isSuperAdmin()) && resource != null;
     }

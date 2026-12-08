@@ -91,6 +91,8 @@ const productFormSchema = z.object({
   barcode: z.string().optional().or(z.literal('')),
   description: z.string().optional(),
   price: z.coerce.number().positive({ message: 'O preço deve ser um número positivo.' }),
+  costPrice: z.union([z.coerce.number().min(0, 'O preço não pode ser negativo.'), z.literal('')]).optional().transform(value => value === '' || value === undefined ? undefined : value),
+  resalePrice: z.union([z.coerce.number().min(0, 'O preço não pode ser negativo.'), z.literal('')]).optional().transform(value => value === '' || value === undefined ? undefined : value),
   printSector: z.enum(['Geral', 'Cozinha', 'Bar', 'Sobremesas']).default('Geral'),
   categoryId: z.string().min(1, { message: 'A categoria é obrigatória.' }),
   imageUrl: z.string().url({ message: 'Por favor, insira uma URL válida.' }).optional().or(z.literal('')),
@@ -113,6 +115,8 @@ type Product = {
     barcode?: string;
     description: string;
     price: number;
+    costPrice?: number;
+    resalePrice?: number;
     printSector?: 'Geral' | 'Cozinha' | 'Bar' | 'Sobremesas';
     categoryId: string;
     isActive: boolean;
@@ -156,6 +160,8 @@ export default function ProductsPage() {
       barcode: '',
       description: '',
       price: 0,
+      costPrice: undefined,
+      resalePrice: undefined,
       printSector: 'Geral',
       categoryId: '',
       imageUrl: '',
@@ -181,6 +187,8 @@ export default function ProductsPage() {
         barcode: editingProduct.barcode || '',
         description: editingProduct.description || '',
         price: editingProduct.price,
+        costPrice: editingProduct.costPrice,
+        resalePrice: editingProduct.resalePrice,
         printSector: editingProduct.printSector || 'Geral',
         categoryId: editingProduct.categoryId,
         isActive: editingProduct.isActive,
@@ -198,6 +206,8 @@ export default function ProductsPage() {
         barcode: '',
         description: '',
         price: 0,
+        costPrice: undefined,
+        resalePrice: undefined,
         printSector: 'Geral',
         categoryId: '',
         imageUrl: '',
@@ -744,6 +754,32 @@ export default function ProductsPage() {
                             <Input type="number" step="0.01" placeholder="29.90" {...field} />
                         </FormControl>
                           <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="costPrice"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Preço de Custo (R$)</FormLabel>
+                        <FormControl>
+                          <Input type="number" min="0" step="0.01" placeholder="Opcional" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
+                      </FormItem>
+                    )}
+                  />
+                  <FormField
+                    control={form.control}
+                    name="resalePrice"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel>Preço de Revenda (R$)</FormLabel>
+                        <FormControl>
+                          <Input type="number" min="0" step="0.01" placeholder="Opcional" {...field} value={field.value ?? ''} />
+                        </FormControl>
+                        <FormMessage />
                       </FormItem>
                     )}
                   />

@@ -45,6 +45,7 @@ type CompanyData = {
     subscriptionEndDate?: Timestamp;
     name?: string;
     comandasEnabled?: boolean;
+    resellersEnabled?: boolean;
 };
 
 const SoundPlayer = () => {
@@ -155,16 +156,16 @@ export default function DashboardLayout({
   // When admin impersonates a company, use their ID instead of the logged-in admin's UID
   const directCompanyId = isImpersonating ? impersonatedCompanyId : user?.uid;
 
-  const ownMembershipRef = useMemoFirebase(() => {
+  const ownCompanyRef = useMemoFirebase(() => {
     if (!firestore || !user?.uid || isImpersonating) return null;
-    return doc(firestore, `companies/${user.uid}/users/${user.uid}`);
+    return doc(firestore, 'companies', user.uid);
   }, [firestore, user?.uid, isImpersonating]);
-  const { data: ownMembershipData, isLoading: isLoadingOwnMembership } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(ownMembershipRef);
+  const { data: ownCompanyData, isLoading: isLoadingOwnCompany } = useDoc<CompanyData>(ownCompanyRef);
 
   const [employeeCompanyId, setEmployeeCompanyId] = useState<string | null>(null);
   useEffect(() => {
-    if (!firestore || !user?.uid || isImpersonating || isLoadingOwnMembership || ownMembershipData) {
-      if (isImpersonating || isLoadingOwnMembership || ownMembershipData) setEmployeeCompanyId(null);
+    if (!firestore || !user?.uid || isImpersonating || isLoadingOwnCompany || ownCompanyData) {
+      if (isImpersonating || isLoadingOwnCompany || ownCompanyData) setEmployeeCompanyId(null);
       return;
     }
     let cancelled = false;
@@ -179,9 +180,9 @@ export default function DashboardLayout({
       if (!cancelled) setEmployeeCompanyId(companyMembership.exists() ? companyId : null);
     }).catch(() => { if (!cancelled) setEmployeeCompanyId(null); });
     return () => { cancelled = true; };
-  }, [firestore, user?.uid, isImpersonating, isLoadingOwnMembership, ownMembershipData]);
+  }, [firestore, user?.uid, isImpersonating, isLoadingOwnCompany, ownCompanyData]);
 
-  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (ownMembershipData ? user?.uid : employeeCompanyId);
+  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (ownCompanyData ? user?.uid : employeeCompanyId);
 
   const companyRef = useMemoFirebase(() => {
     if (!firestore || !effectiveCompanyId) return null;
@@ -189,6 +190,12 @@ export default function DashboardLayout({
   }, [firestore, effectiveCompanyId]);
 
   const { data: companyData, isLoading: isLoadingCompany } = useDoc<CompanyData>(companyRef);
+
+  useEffect(() => {
+    if (!isLoadingCompany && companyData && !companyData.resellersEnabled && (pathname === '/dashboard/resellers' || pathname.startsWith('/dashboard/resellers/'))) {
+      router.replace('/dashboard');
+    }
+  }, [pathname, companyData, isLoadingCompany, router]);
 
   const adminRef = useMemoFirebase(() => {
     if (!firestore || !user?.uid) return null;
@@ -202,7 +209,7 @@ export default function DashboardLayout({
     return doc(firestore, `companies/${effectiveCompanyId}/users/${user.uid}`);
   }, [firestore, user?.uid, effectiveCompanyId, isImpersonating]);
   const { data: linkedMembershipData, isLoading: isLoadingMembership } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(membershipRef);
-  const membershipData = effectiveCompanyId === user?.uid ? ownMembershipData : linkedMembershipData;
+  const membershipData = effectiveCompanyId === user?.uid ? null : linkedMembershipData;
   const isCompanyOwner = !isImpersonating && user?.uid === effectiveCompanyId;
   const isRestrictedEmployee = !isImpersonating && !isCompanyOwner && !!effectiveCompanyId;
   const allowedAccess = isRestrictedEmployee ? (membershipData?.access || []) : null;
@@ -214,7 +221,7 @@ export default function DashboardLayout({
       '/dashboard/sales': 'sales', '/dashboard/customers': 'customers', '/dashboard/orders': 'orders',
       '/dashboard/reports': 'reports', '/dashboard/receivables': 'receivables', '/dashboard/payables': 'payables',
       '/dashboard/comandas': 'comandas', '/dashboard/products': 'products', '/dashboard/coupons': 'coupons',
-      '/dashboard/couriers': 'couriers', '/dashboard/cashier': 'sales',
+      '/dashboard/couriers': 'couriers', '/dashboard/resellers': 'resellers', '/dashboard/cashier': 'sales',
     };
     const requiredAccess = Object.entries(routeAccess).find(([route]) => pathname === route || pathname.startsWith(`${route}/`))?.[1];
     if (membershipData.isActive === false || (requiredAccess && !allowedAccess.includes(requiredAccess)) || (pathname === '/dashboard/settings' && !allowedAccess.includes('settings'))) {
@@ -311,7 +318,7 @@ export default function DashboardLayout({
 }, [companyData]);
 
 
-  if (isUserLoading || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || isLoadingOwnMembership || (!isImpersonating && !ownMembershipData && !employeeCompanyId)) {
+  if (isUserLoading || isLoadingOwnCompany || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || (!isImpersonating && !ownCompanyData && !employeeCompanyId)) {
     return <LoadingScreen />;
   }
 
@@ -328,7 +335,7 @@ export default function DashboardLayout({
               </Link>
             </div>
             <div className="flex-1 py-5 overflow-y-auto">
-              <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} allowedAccess={allowedAccess} />
+              <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} resellersEnabled={companyData?.resellersEnabled ?? false} allowedAccess={allowedAccess} />
             </div>
             <div className="mx-4 mb-4 rounded-xl border border-white/10 bg-white/5 p-3">
               <p className="text-[10px] font-medium uppercase tracking-wider text-slate-400">Sua empresa</p>
@@ -360,7 +367,7 @@ export default function DashboardLayout({
                   </Link>
                 </div>
                 <div className="mt-5 flex-1 overflow-y-auto">
-                  <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} allowedAccess={allowedAccess} onNavItemClick={() => setIsMobileMenuOpen(false)} />
+                  <DashboardNav newOrdersCount={newOrdersCount} isAdmin={!!adminData} comandasEnabled={companyData?.comandasEnabled ?? true} resellersEnabled={companyData?.resellersEnabled ?? false} allowedAccess={allowedAccess} onNavItemClick={() => setIsMobileMenuOpen(false)} />
                 </div>
               </SheetContent>
             </Sheet>

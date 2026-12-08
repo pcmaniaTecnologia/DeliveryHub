@@ -1,12 +1,12 @@
 'use client';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { Home, ShoppingCart, Package, Ticket, Settings as SettingsIcon, ShieldCheck, ClipboardList, Store, BarChart3, Bike, Banknote, CreditCard, Users } from 'lucide-react';
+import { Home, ShoppingCart, Package, Ticket, Settings as SettingsIcon, ShieldCheck, ClipboardList, Store, BarChart3, Bike, Banknote, CreditCard, Users, Handshake } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { Badge } from '@/components/ui/badge';
 import { Separator } from './ui/separator';
 
-export function DashboardNav({ newOrdersCount = 0, isAdmin = false, comandasEnabled = true, allowedAccess, onNavItemClick }: { newOrdersCount?: number, isAdmin?: boolean, comandasEnabled?: boolean, allowedAccess?: string[] | null, onNavItemClick?: () => void }) {
+export function DashboardNav({ newOrdersCount = 0, isAdmin = false, comandasEnabled = true, resellersEnabled = false, allowedAccess, onNavItemClick }: { newOrdersCount?: number, isAdmin?: boolean, comandasEnabled?: boolean, resellersEnabled?: boolean, allowedAccess?: string[] | null, onNavItemClick?: () => void }) {
   const pathname = usePathname();
 
   const allNavItems = [
@@ -21,6 +21,7 @@ export function DashboardNav({ newOrdersCount = 0, isAdmin = false, comandasEnab
     { href: '/dashboard/products', label: 'Produtos', icon: Package },
     { href: '/dashboard/coupons', label: 'Cupons', icon: Ticket },
     { href: '/dashboard/couriers', label: 'Entregadores', icon: Bike },
+    ...(resellersEnabled ? [{ href: '/dashboard/resellers', label: 'Revendedores', icon: Handshake }] : []),
     { href: '/dashboard/settings', label: 'Configurações', icon: SettingsIcon },
   ];
   const navItems = allowedAccess ? allNavItems.filter(item => allowedAccess.includes(item.href === '/dashboard' ? 'dashboard' : item.href.split('/').pop()!)) : allNavItems;
