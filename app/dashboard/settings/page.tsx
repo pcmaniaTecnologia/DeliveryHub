@@ -49,6 +49,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { format, addDays, isAfter } from 'date-fns';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { useImpersonation } from '@/context/impersonation-context';
+import { EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
 
 type PaymentMethods = {
   cash: boolean;
@@ -599,6 +600,57 @@ export default function SettingsPage() {
       ready: 'Ei, {cliente}! Seu pedido nº {pedido_id} está prontinho te esperando para retirada. 😊',
   });
   const [deleteReason, setDeleteReason] = useState('');
+  const [deleteAdminPassword, setDeleteAdminPassword] = useState('');
+  const [isDeletingCompany, setIsDeletingCompany] = useState(false);
+
+  const handleDeleteCompany = async (event: React.MouseEvent<HTMLButtonElement>) => {
+    event.preventDefault();
+    if (!user || !auth || !firestore || !settingsCompanyId) return;
+
+    if (isImpersonating || settingsCompanyId !== user.uid || companyData?.ownerId && companyData.ownerId !== user.uid) {
+      toast({ variant: 'destructive', title: 'Ação não permitida', description: 'Somente o proprietário da empresa pode excluir a loja.' });
+      return;
+    }
+    if (deleteReason.trim().length < 5) return;
+    if (!user.email || !deleteAdminPassword) {
+      toast({ variant: 'destructive', title: 'Senha obrigatória', description: 'Informe a senha da conta administradora da empresa.' });
+      return;
+    }
+
+    setIsDeletingCompany(true);
+    try {
+      const credential = EmailAuthProvider.credential(user.email, deleteAdminPassword);
+      await reauthenticateWithCredential(user, credential);
+
+      try {
+        await addDocument(collection(firestore, 'deletion_feedback'), {
+          userId: user.uid,
+          storeName: storeName || 'Desconhecido',
+          reason: deleteReason,
+          deletedAt: serverTimestamp(),
+        });
+      } catch (error) {
+        console.error('Não foi possível salvar o feedback', error);
+      }
+
+      await Promise.all([
+        deleteDocument(doc(firestore, 'companies', settingsCompanyId)),
+        deleteDocument(doc(firestore, 'users', user.uid)),
+      ]);
+      await deleteAuthUser(user);
+      router.push('/signup');
+      toast({ title: 'Conta excluída', description: 'Sua loja foi removida com sucesso.' });
+    } catch (error: any) {
+      const message = error?.code === 'auth/wrong-password' || error?.code === 'auth/invalid-credential'
+        ? 'A senha do administrador está incorreta.'
+        : error?.code === 'auth/requires-recent-login'
+          ? 'Não foi possível confirmar a senha. Entre novamente e tente excluir a loja.'
+          : 'Não foi possível excluir a loja. Verifique sua conexão e tente novamente.';
+      toast({ variant: 'destructive', title: 'Erro ao excluir', description: message });
+    } finally {
+      setIsDeletingCompany(false);
+    }
+  };
 
   useEffect(() => {
     if (companyData) {
@@ -1681,46 +1733,26 @@ export default function SettingsPage() {
                 />
               </div>
 
-              <AlertDialogFooter>
-                <AlertDialogCancel onClick={() => setDeleteReason('')}>Cancelar</AlertDialogCancel>
-                <AlertDialogAction 
-                  disabled={deleteReason.trim().length < 5}
-                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50" 
-                  onClick={async (e) => {
-                    if (deleteReason.trim().length < 5) {
-                        e.preventDefault();
-                        return;
-                    }
-                    if (!user || !auth) return;
-                    try {
-                        const feedbackRef = collection(firestore!, 'deletion_feedback');
-                        try {
-                            await addDocument(feedbackRef, {
-                                userId: user.uid,
-                                storeName: storeName || 'Desconhecido',
-                                reason: deleteReason,
-                                deletedAt: serverTimestamp()
-                            });
-                        } catch (err) {
-                            console.error("Não foi possível salvar o feedback", err);
-                        }
+              <div className="space-y-2 pb-3">
+                <Label htmlFor="delete-admin-password">Senha do administrador da empresa</Label>
+                <Input
+                  id="delete-admin-password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={deleteAdminPassword}
+                  onChange={(event) => setDeleteAdminPassword(event.target.value)}
+                  placeholder="Digite a senha para confirmar"
+                />
+                <p className="text-xs text-muted-foreground">A senha será validada pelo Firebase antes da exclusão.</p>
+              </div>
 
-                        const companyDocRef = doc(firestore!, 'companies', user.uid);
-                        const companyUserDocRef = doc(firestore!, 'users', user.uid);
-                        
-                        await Promise.all([
-                            deleteDocument(companyDocRef),
-                            deleteDocument(companyUserDocRef)
-                        ]);
-                        
-                        await deleteAuthUser(user);
-                        router.push('/signup');
-                        toast({ title: "Conta excluída", description: "Sua loja foi removida com sucesso." });
-                    } catch (err) {
-                         toast({ variant: 'destructive', title: "Erro ao excluir", description: "Tente novamente ou contate o suporte." });
-                    }
-                }}>
-                  Sim, excluir tudo
+              <AlertDialogFooter>
+                <AlertDialogCancel onClick={() => { setDeleteReason(''); setDeleteAdminPassword(''); }}>Cancelar</AlertDialogCancel>
+                <AlertDialogAction 
+                  disabled={deleteReason.trim().length < 5 || !deleteAdminPassword || isDeletingCompany}
+                  className="bg-destructive text-destructive-foreground hover:bg-destructive/90 disabled:opacity-50" 
+                  onClick={handleDeleteCompany}>
+                  {isDeletingCompany ? 'Validando e excluindo…' : 'Confirmar exclusão'}
                 </AlertDialogAction>
               </AlertDialogFooter>
             </AlertDialogContent>
