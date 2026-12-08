@@ -86,7 +86,7 @@ export default function WaiterCartSheet({ companyId }: { companyId: string}) {
   const urlTable = searchParams?.get('table') ?? null;
   const urlWaiter = searchParams?.get('waiter') ?? null;
   const isAdminSession = searchParams?.get('admin') === 'true';
-  const { user } = useUser();
+  const { user, isUserLoading } = useUser();
 
   const [tableNumber, setTableNumber] = useState(urlTable || '');
   const [customerName, setCustomerName] = useState('');
@@ -126,6 +126,10 @@ export default function WaiterCartSheet({ companyId }: { companyId: string}) {
   const handlePlaceOrder = async () => {
     if (submissionInFlight.current || cartItems.length === 0) return;
     if (!firestore || !companyId || !waiterSession) return;
+    if (isUserLoading || !user) {
+        toast({ variant: 'destructive', title: 'Conectando ao sistema', description: 'Aguarde alguns segundos e tente enviar a comanda novamente.' });
+        return;
+    }
 
     if (!tableNumber.trim()) {
         toast({ variant: 'destructive', title: 'Número da Mesa Obrigatório' });
@@ -180,7 +184,7 @@ export default function WaiterCartSheet({ companyId }: { companyId: string}) {
 
     const orderData = {
         companyId: companyId,
-        customerId: 'waiter_system',
+        customerId: user.uid,
         customerName: (customerName || '').trim() || 'Cliente na Mesa',
         customerPhone: '',
         orderDate: serverTimestamp(),
@@ -273,7 +277,7 @@ export default function WaiterCartSheet({ companyId }: { companyId: string}) {
                         <div className="space-y-1 text-sm w-full">
                             <div className="flex justify-between font-bold text-xl pt-1"><span>Total do Pedido</span><span className="text-primary">R$ {finalTotal.toFixed(2)}</span></div>
                         </div>
-                        <Button className="w-full h-14 text-xl shadow-md mt-2" onClick={handlePlaceOrder} disabled={isSubmitting}>{isSubmitting ? 'Processando...' : 'Enviar para a Cozinha'}</Button>
+                        <Button className="w-full h-14 text-xl shadow-md mt-2" onClick={handlePlaceOrder} disabled={isSubmitting || isUserLoading || !user}>{isSubmitting ? 'Processando...' : isUserLoading || !user ? 'Conectando...' : 'Enviar para a Cozinha'}</Button>
                         <Button variant="ghost" className="w-full mt-1" onClick={() => setIsCheckoutOpen(false)}>Voltar aos Itens</Button>
                     </SheetFooter>
                 </>

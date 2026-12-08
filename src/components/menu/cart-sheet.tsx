@@ -108,7 +108,7 @@ const CartItemCard = ({ item }: { item: CartItem }) => {
 export default function CartSheet({ companyId, tableNumber }: { companyId: string; tableNumber?: string | null }) {
   const { cartItems, totalItems, totalPrice, clearCart } = useCart();
   const firestore = useFirestore();
-  const { user } = useUser();
+  const { user, isUserLoading } = useUser();
   const { toast } = useToast();
   const [isOrderFinished, setIsOrderFinished] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
@@ -297,6 +297,10 @@ export default function CartSheet({ companyId, tableNumber }: { companyId: strin
   const handlePlaceOrder = async () => {
     if (submissionInFlight.current || cartItems.length === 0) return;
     if (!firestore || !companyId) return;
+    if (isUserLoading || !user) {
+        toast({ variant: 'destructive', title: 'Conectando ao sistema', description: 'Aguarde alguns segundos e tente enviar o pedido novamente.' });
+        return;
+    }
 
     if (!companyData) {
         toast({ variant: 'destructive', title: 'Aguarde', description: 'Dados da loja ainda estão carregando. Tente novamente.' });
@@ -752,8 +756,8 @@ export default function CartSheet({ companyId, tableNumber }: { companyId: strin
                             {discountAmount > 0 && <div className="flex justify-between text-green-600 font-semibold"><span>Desconto</span><span>-R$ {discountAmount.toFixed(2)}</span></div>}
                             <div className="flex justify-between font-bold text-lg pt-1 border-t"><span>Total</span><span className="text-primary">R$ {finalTotal.toFixed(2)}</span></div>
                         </div>
-                        <Button className="w-full h-12 text-lg shadow-md" onClick={handlePlaceOrder} disabled={isSubmitting || isLoadingCompany}>
-                            {isSubmitting ? 'Processando...' : isLoadingCompany ? 'Carregando...' : 'Confirmar e Enviar'}
+                        <Button className="w-full h-12 text-lg shadow-md" onClick={handlePlaceOrder} disabled={isSubmitting || isLoadingCompany || isUserLoading || !user}>
+                            {isSubmitting ? 'Processando...' : isLoadingCompany || isUserLoading || !user ? 'Conectando...' : 'Confirmar e Enviar'}
                         </Button>
                         {(!user || user.isAnonymous) && (
                             <p className="text-xs text-center text-muted-foreground mt-2">

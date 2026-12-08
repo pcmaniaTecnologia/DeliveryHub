@@ -66,6 +66,42 @@ service cloud.firestore {
       return isCompanyOwner(companyId) || isCompanyAdmin(companyId) || isSuperAdmin();
     }
 
+    function isValidPublicOrder(companyId) {
+      return isSignedIn()
+        && request.resource.data.keys().hasAll([
+          'companyId', 'customerId', 'customerName', 'customerPhone', 'orderDate',
+          'status', 'deliveryAddress', 'deliveryType', 'deliveryFee',
+          'paymentMethod', 'orderItems', 'totalAmount'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'companyId', 'customerId', 'customerName', 'customerPhone', 'orderDate',
+          'status', 'deliveryAddress', 'deliveryType', 'deliveryFee', 'tableNumber',
+          'waiterName', 'paymentMethod', 'orderItems', 'totalAmount',
+          'discountAmount', 'couponCode'
+        ])
+        && request.resource.data.companyId == companyId
+        && request.resource.data.customerId == request.auth.uid
+        && request.resource.data.status == 'Novo'
+        && request.resource.data.orderDate is timestamp
+        && request.resource.data.customerName is string
+        && request.resource.data.customerName.size() > 0
+        && request.resource.data.customerName.size() <= 100
+        && request.resource.data.customerPhone is string
+        && request.resource.data.customerPhone.size() <= 30
+        && request.resource.data.deliveryAddress is string
+        && request.resource.data.deliveryAddress.size() <= 300
+        && request.resource.data.deliveryType in ['Delivery', 'Retirada', 'Mesa']
+        && request.resource.data.deliveryFee is number
+        && request.resource.data.deliveryFee >= 0
+        && request.resource.data.paymentMethod is string
+        && request.resource.data.paymentMethod.size() <= 120
+        && request.resource.data.orderItems is list
+        && request.resource.data.orderItems.size() > 0
+        && request.resource.data.orderItems.size() <= 50
+        && request.resource.data.totalAmount is number
+        && request.resource.data.totalAmount >= 0;
+    }
+
     // ------------------------------------------------------------------------
     // Collection Group Rules
     // ------------------------------------------------------------------------
@@ -170,8 +206,12 @@ service cloud.firestore {
     }
 
     match /companies/{companyId}/orders/{orderId} {
-      allow get, list: if hasAccess(companyId, 'dashboard') || hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas');
-      allow create: if (hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')) && request.resource.data.companyId == companyId;
+      allow get: if resource == null
+        || hasAccess(companyId, 'dashboard') || hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')
+        || (isSignedIn() && resource.data.customerId == request.auth.uid);
+      allow list: if hasAccess(companyId, 'dashboard') || hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas');
+      allow create: if ((hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')) && request.resource.data.companyId == companyId)
+        || isValidPublicOrder(companyId);
       allow update: if ((hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')) && resource != null)
                     || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['courierStatus', 'courierId', 'courierName', 'courierAcceptedAt', 'courierDeliveredAt', 'status']));
       allow delete: if false;
