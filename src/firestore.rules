@@ -96,8 +96,9 @@ service cloud.firestore {
     match /companies/{companyId} {
       // Public can read for menu pages.
       allow get: if true;
-      // Admins can list all companies.
-      allow list: if isSuperAdmin();
+      // Admins can list all companies; owners may query only their own companies.
+      // The client must constrain this query with ownerId == request.auth.uid.
+      allow list: if isSuperAdmin() || (isSignedIn() && resource.data.ownerId == request.auth.uid);
       
       // Allow user to create their own company document.
       allow create: if isOwner(companyId) && request.resource.data.ownerId == request.auth.uid

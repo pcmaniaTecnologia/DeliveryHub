@@ -38,6 +38,7 @@ export function useDashboardCompany() {
 }
 
 type CompanyData = {
+    ownerId?: string;
     themeColors?: string;
     soundNotificationEnabled?: boolean;
     autoPrintEnabled?: boolean;
@@ -164,27 +165,67 @@ export default function DashboardLayout({
   }, [firestore, user?.uid, isImpersonating]);
   const { data: ownCompanyData, isLoading: isLoadingOwnCompany, error: ownCompanyError } = useDoc<CompanyData>(ownCompanyRef);
 
-  const [employeeCompanyId, setEmployeeCompanyId] = useState<string | null>(null);
+  const [linkedCompanyId, setLinkedCompanyId] = useState<string | null>(null);
+  const [isResolvingLinkedCompany, setIsResolvingLinkedCompany] = useState(false);
   useEffect(() => {
-    if (!firestore || !user?.uid || isImpersonating || isLoadingOwnCompany || ownCompanyData) {
-      if (isImpersonating || isLoadingOwnCompany || ownCompanyData) setEmployeeCompanyId(null);
+    if (!firestore || !user?.uid || isImpersonating || isLoadingOwnCompany) {
+      if (isImpersonating || isLoadingOwnCompany) {
+        setLinkedCompanyId(null);
+        setIsResolvingLinkedCompany(false);
+      }
       return;
     }
+    if (ownCompanyData) {
+      setLinkedCompanyId(null);
+      setIsResolvingLinkedCompany(false);
+      return;
+    }
+
     let cancelled = false;
-    getDoc(doc(firestore, 'employeeMemberships', user.uid)).then(async (membership) => {
-      if (cancelled) return;
-      if (!membership.exists() || typeof membership.data().companyId !== 'string') {
-        setEmployeeCompanyId(null);
-        return;
+    setIsResolvingLinkedCompany(true);
+    setLinkedCompanyId(null);
+
+    const resolveCompany = async () => {
+      try {
+        // Owners may belong to a company whose document ID differs from their UID.
+        try {
+          const ownedCompanies = await getDocs(query(
+            collection(firestore, 'companies'),
+            where('ownerId', '==', user.uid),
+            limit(10),
+          ));
+          for (const company of ownedCompanies.docs) {
+            const membership = await getDoc(doc(firestore, 'companies', company.id, 'users', user.uid));
+            if (membership.exists() && membership.data().companyId === company.id && membership.data().isActive !== false) {
+              if (!cancelled) setLinkedCompanyId(company.id);
+              return;
+            }
+          }
+        } catch (error) {
+          // Keep the employee lookup as a fallback if the owner query is unavailable.
+          console.warn('Não foi possível localizar a empresa pelo proprietário:', error);
+        }
+
+        const employeeMembership = await getDoc(doc(firestore, 'employeeMemberships', user.uid));
+        if (!employeeMembership.exists() || typeof employeeMembership.data().companyId !== 'string') return;
+
+        const companyId = employeeMembership.data().companyId as string;
+        const membership = await getDoc(doc(firestore, 'companies', companyId, 'users', user.uid));
+        if (membership.exists() && membership.data().companyId === companyId && membership.data().isActive !== false && !cancelled) {
+          setLinkedCompanyId(companyId);
+        }
+      } catch (error) {
+        console.error('Não foi possível localizar a empresa da conta:', error);
+      } finally {
+        if (!cancelled) setIsResolvingLinkedCompany(false);
       }
-      const companyId = membership.data().companyId as string;
-      const companyMembership = await getDoc(doc(firestore, 'companies', companyId, 'users', user.uid));
-      if (!cancelled) setEmployeeCompanyId(companyMembership.exists() ? companyId : null);
-    }).catch(() => { if (!cancelled) setEmployeeCompanyId(null); });
+    };
+
+    void resolveCompany();
     return () => { cancelled = true; };
   }, [firestore, user?.uid, isImpersonating, isLoadingOwnCompany, ownCompanyData]);
 
-  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (ownCompanyData ? user?.uid : employeeCompanyId);
+  const effectiveCompanyId = isImpersonating ? impersonatedCompanyId : (ownCompanyData ? user?.uid : linkedCompanyId);
 
   const companyRef = useMemoFirebase(() => {
     if (!firestore || !effectiveCompanyId) return null;
@@ -212,7 +253,7 @@ export default function DashboardLayout({
   }, [firestore, user?.uid, effectiveCompanyId, isImpersonating]);
   const { data: linkedMembershipData, isLoading: isLoadingMembership, error: membershipError } = useDoc<{ role?: string; access?: string[]; isActive?: boolean }>(membershipRef);
   const membershipData = effectiveCompanyId === user?.uid ? null : linkedMembershipData;
-  const isCompanyOwner = !isImpersonating && user?.uid === effectiveCompanyId;
+  const isCompanyOwner = !isImpersonating && (user?.uid === effectiveCompanyId || companyData?.ownerId === user?.uid);
   const isRestrictedEmployee = !isImpersonating && !isCompanyOwner && !!effectiveCompanyId;
   const allowedAccess = isRestrictedEmployee ? (membershipData?.access || []) : null;
   const restrictedTarget = allowedAccess?.includes('dashboard') ? '/dashboard' : (allowedAccess?.[0] ? `/dashboard/${allowedAccess[0]}` : '/login');
@@ -320,7 +361,7 @@ export default function DashboardLayout({
 }, [companyData]);
 
 
-  const isDashboardLoading = isUserLoading || isLoadingOwnCompany || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || (!isImpersonating && !ownCompanyData && !employeeCompanyId);
+  const isDashboardLoading = isUserLoading || isLoadingOwnCompany || isResolvingLinkedCompany || isLoadingCompany || !user || (canReadDashboardOrders && isLoadingAllOrders) || isLoadingAdmin || isLoadingMembership || (!isImpersonating && !ownCompanyData && !linkedCompanyId);
   const dashboardLoadError = ownCompanyError || companyError || adminError || membershipError || ordersError;
 
   useEffect(() => {
