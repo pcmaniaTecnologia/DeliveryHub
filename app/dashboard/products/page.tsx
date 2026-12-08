@@ -137,6 +137,13 @@ type Category = {
     sortOrder?: number;
 }
 
+function withSaveTimeout<T>(operation: Promise<T>, description: string, timeoutMs = 30000): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error(`O salvamento demorou mais que ${timeoutMs / 1000} segundos em: ${description}.`)), timeoutMs);
+    operation.then(resolve, reject).finally(() => clearTimeout(timeout));
+  });
+}
+
 export default function ProductsPage() {
   const { user, isUserLoading } = useUser();
   const { isImpersonating, impersonatedCompanyId } = useImpersonation();
@@ -239,9 +246,9 @@ export default function ProductsPage() {
   const onSubmit = async (values: z.infer<typeof productFormSchema>) => {
     if (!firestore || !effectiveCompanyId) return;
     setIsSaving(true);
-
-    const normalizedBarcode = values.barcode?.trim();
-    if (normalizedBarcode) {
+    try {
+      const normalizedBarcode = values.barcode?.trim();
+      if (normalizedBarcode) {
       // 1. Checa se o código já existe na lista em memória
       const duplicateInMemory = products?.find(p => 
         p.id !== editingProduct?.id && 
@@ -269,11 +276,10 @@ export default function ProductsPage() {
           collection(firestore, `companies/${effectiveCompanyId}/products`),
           where('barcode', '==', normalizedBarcode)
         );
-        const barcodeSnapshot = await getDocs(barcodeQuery);
+        const barcodeSnapshot = await withSaveTimeout(getDocs(barcodeQuery), 'verificação do código de barras');
         const duplicateDoc = barcodeSnapshot.docs.find(d => d.id !== editingProduct?.id);
         if (duplicateDoc) {
           const dupData = duplicateDoc.data();
-          setIsSaving(false);
           form.setError('barcode', {
             type: 'manual',
             message: `Código já está em uso pelo produto "${dupData.name || 'existente'}".`,
@@ -287,10 +293,11 @@ export default function ProductsPage() {
         }
       } catch (err) {
         console.error('Erro ao verificar código de barras duplicado:', err);
+        if (err instanceof Error && err.message.startsWith('O salvamento demorou')) throw err;
       }
-    }
+      }
 
-    let finalImageUrl = values.imageUrl;
+      let finalImageUrl = values.imageUrl;
 
     if (finalImageUrl && (
         finalImageUrl.includes('photos.app.goo.gl') || 
@@ -299,7 +306,9 @@ export default function ProductsPage() {
         finalImageUrl.includes('images.app.goo.gl')
     )) {
         try {
-            const res = await fetch(`/api/extract-og-image?url=${encodeURIComponent(finalImageUrl)}`);
+            const controller = new AbortController();
+            const timeout = setTimeout(() => controller.abort(), 12000);
+            const res = await fetch(`/api/extract-og-image?url=${encodeURIComponent(finalImageUrl)}`, { signal: controller.signal }).finally(() => clearTimeout(timeout));
             if (res.ok) {
                 const data = await res.json();
                 if (data.imageUrl) {
@@ -313,39 +322,39 @@ export default function ProductsPage() {
         }
     }
 
-    const productData = {
+      const productData = {
       ...values,
       imageUrl: finalImageUrl,
       companyId: effectiveCompanyId,
       imageUrls: finalImageUrl ? [finalImageUrl] : [],
     };
     
-    let promise;
-    if (editingProduct) {
-      const productDocRef = doc(firestore, `companies/${effectiveCompanyId}/products/${editingProduct.id}`);
-      promise = updateDocument(productDocRef, productData);
-    } else {
+      let savePromise: Promise<unknown>;
+      if (editingProduct) {
+        const productDocRef = doc(firestore, `companies/${effectiveCompanyId}/products/${editingProduct.id}`);
+        savePromise = updateDocument(productDocRef, productData);
+      } else {
         if (!productsRef) {
-            setIsSaving(false);
             return;
         }
-        promise = addDocument(productsRef, { 
+        savePromise = addDocument(productsRef, {
             ...productData, 
             companyId: effectiveCompanyId,
             stock: 0, // Default stock
             sortOrder: Date.now(),
         });
-    }
+      }
 
-    promise.then(async () => {
-        // Lógica de Replicação para Categoria (após criação ou edição)
+      await withSaveTimeout(savePromise, 'gravação do produto');
+
+      // Lógica de Replicação para Categoria (após criação ou edição)
         if (values.replicateToCategory && values.variants && values.variants.length > 0) {
             try {
                 const q = query(
                     collection(firestore, `companies/${effectiveCompanyId}/products`),
                     where('categoryId', '==', values.categoryId)
                 );
-                const snapshot = await getDocs(q);
+                const snapshot = await withSaveTimeout(getDocs(q), 'busca dos produtos da categoria');
                 const batch = writeBatch(firestore);
                 
                 snapshot.docs.forEach((productDoc) => {
@@ -357,7 +366,7 @@ export default function ProductsPage() {
                     }
                 });
                 
-                await batch.commit();
+                await withSaveTimeout(batch.commit(), 'replicação dos grupos de opções');
                 const replicatedCount = editingProduct ? snapshot.size - 1 : snapshot.size;
                 
                 if (replicatedCount > 0) {
@@ -380,14 +389,18 @@ export default function ProductsPage() {
             title: editingProduct ? 'Produto Atualizado!' : 'Produto Adicionado!',
             description: `${values.name} foi salvo com sucesso.`,
         });
-        form.reset();
-        setIsDialogOpen(false);
-        setEditingProduct(null);
-    }).catch(() => {
-        toast({ variant: 'destructive', title: 'Erro', description: 'Ocorreu um erro ao salvar o produto.' });
-    }).finally(() => {
+      form.reset();
+      setIsDialogOpen(false);
+      setEditingProduct(null);
+    } catch (error) {
+      console.error('Erro ao salvar produto:', error);
+      const description = error instanceof Error && error.message.startsWith('O salvamento demorou')
+        ? `${error.message} Confira a conexão e tente novamente.`
+        : 'Não foi possível salvar o produto. Confira sua conexão e suas permissões e tente novamente.';
+      toast({ variant: 'destructive', title: 'Erro ao salvar produto', description });
+    } finally {
         setIsSaving(false);
-    });
+    }
   };
 
   const handleOpenDialog = (product: Product | null = null) => {
