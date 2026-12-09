@@ -90,7 +90,9 @@ export default function WaiterDashboardPage() {
 
     const ordersRef = useMemoFirebase(() => {
         if (!firestore || !companyId) return null;
-        return query(collection(firestore, `companies/${companyId}/orders`), where('status', 'not-in', ['Entregue', 'Cancelado']));
+        // The waiter token may read table orders only. Filtering by delivery
+        // type also lets Firestore prove the query stays within that scope.
+        return query(collection(firestore, `companies/${companyId}/orders`), where('deliveryType', '==', 'Mesa'));
     }, [firestore, companyId]);
 
     const { data: allOrders, isLoading: isLoadingOrders } = useCollection<Order>(ordersRef);
@@ -187,12 +189,14 @@ export default function WaiterDashboardPage() {
     const tableStates = useMemo(() => {
         if (!allOrders || !companyData) return {};
         
-        const activeOrders = allOrders.filter(
-            o => (o.deliveryType === 'Mesa' || o.tableNumber) && o.status !== 'Entregue' && o.status !== 'Cancelado'
-        );
+        const activeOrders = allOrders.filter(o => {
+            const isTableOrder = String(o.deliveryType || '').trim().toLocaleLowerCase('pt-BR') === 'mesa' || Boolean(o.tableNumber);
+            const status = String(o.status || '').trim().toLocaleLowerCase('pt-BR');
+            return isTableOrder && status !== 'entregue' && status !== 'finalizado' && status !== 'cancelado';
+        });
 
         return activeOrders.reduce((acc, order) => {
-            const table = order.tableNumber || '0';
+            const table = String(order.tableNumber || '').trim() || 'Sem número';
             if (!acc[table]) {
                 acc[table] = { orders: [], total: 0 };
             }
@@ -211,6 +215,18 @@ export default function WaiterDashboardPage() {
     }
 
     const numTables = companyData?.numberOfTables || 0;
+    const visibleTableNumbers = useMemo(() => {
+        const configured = Array.from({ length: numTables }, (_, i) => String(i + 1));
+        const active = Object.keys(tableStates);
+        return [...new Set([...configured, ...active])].sort((a, b) => {
+            const aNumber = Number(a);
+            const bNumber = Number(b);
+            if (Number.isFinite(aNumber) && Number.isFinite(bNumber)) return aNumber - bNumber;
+            if (Number.isFinite(aNumber)) return -1;
+            if (Number.isFinite(bNumber)) return 1;
+            return a.localeCompare(b, 'pt-BR');
+        });
+    }, [numTables, tableStates]);
 
     return (
         <div className="container mx-auto p-4 space-y-6 pt-8 pb-32">
@@ -250,14 +266,13 @@ export default function WaiterDashboardPage() {
                 </div>
             </header>
 
-            {numTables === 0 ? (
+            {visibleTableNumbers.length === 0 ? (
                 <Card className="text-center p-12 bg-muted/20">
                     <p className="text-lg font-semibold text-muted-foreground">Nenhuma mesa configurada para este estabelecimento.</p>
                 </Card>
             ) : (
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
-                    {Array.from({ length: numTables }).map((_, i) => {
-                        const tableNum = (i + 1).toString();
+                    {visibleTableNumbers.map((tableNum) => {
                         const tableData = tableStates[tableNum];
                         const isOccupied = !!tableData;
                         

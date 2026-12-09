@@ -2,7 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { useRouter, useParams } from 'next/navigation';
-import { useFirestore, useDoc, useMemoFirebase, useAuth, initiateAnonymousSignIn } from '@/firebase';
+import { useFirestore, useDoc, useMemoFirebase, useAuth } from '@/firebase';
+import { signInWithCustomToken } from 'firebase/auth';
 import { doc } from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -19,6 +20,8 @@ export default function WaiterLoginPage() {
     const auth = useAuth();
     const { toast } = useToast();
     const [name, setName] = useState('');
+    const [pin, setPin] = useState('');
+    const [isSubmitting, setIsSubmitting] = useState(false);
 
     const companyRef = useMemoFirebase(() => {
         if (!firestore || !companyId) return null;
@@ -28,46 +31,63 @@ export default function WaiterLoginPage() {
     const { data: companyData, isLoading: isLoadingCompany } = useDoc(companyRef);
 
     useEffect(() => {
-        // Auto-redirect if already identified
-        if (companyId) {
+        let cancelled = false;
+        const restoreWaiterSession = async () => {
+            if (!companyId || !auth) return;
+            await auth.authStateReady();
             const savedName = localStorage.getItem(`waiter_name_${companyId}`);
-            if (savedName) {
-                router.replace(`/waiter/${companyId}/dashboard`);
+            if (!savedName) return;
+            const currentUser = auth.currentUser;
+            if (currentUser) {
+                const token = await currentUser.getIdTokenResult();
+                if (!cancelled && token.claims.waiterCompanyId === companyId) {
+                    router.replace(`/waiter/${companyId}/dashboard`);
+                    return;
+                }
             }
-        }
-    }, [companyId, router]);
+            localStorage.removeItem(`waiter_name_${companyId}`);
+            localStorage.removeItem(`waiter_session_${companyId}`);
+        };
+        void restoreWaiterSession();
+        return () => { cancelled = true; };
+    }, [companyId, router, auth]);
 
     const handleIdentify = async (e?: React.FormEvent) => {
         if (e) e.preventDefault();
         
-        if (!name.trim()) return;
+        if (!name.trim() || !pin.trim() || !auth || isSubmitting) return;
 
+        setIsSubmitting(true);
         try {
-            // Background anonymous sign-in to get a valid Firebase UID
-            // This is required to satisfy Firestore security rules for listing orders
-            if (auth && !auth.currentUser) {
-                await initiateAnonymousSignIn(auth);
-            }
+            const response = await fetch('/api/waiter-session', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ companyId, name: name.trim(), pin: pin.trim() }),
+            });
+            const result = await response.json();
+            if (!response.ok || !result.customToken) throw new Error(result.error || 'Nome ou PIN inválido.');
+            await signInWithCustomToken(auth, result.customToken);
 
-            // Save name to localStorage
-            localStorage.setItem(`waiter_name_${companyId}`, name.trim());
+            localStorage.setItem(`waiter_name_${companyId}`, result.name);
             
-            // Also save a session object for compatibility with components that expect it
             localStorage.setItem(`waiter_session_${companyId}`, JSON.stringify({
-                id: auth?.currentUser?.uid || 'waiter_id_' + Date.now(),
-                name: name.trim(),
+                id: result.waiterId,
+                name: result.name,
                 pin: ''
             }));
 
-            toast({ title: 'Identificado!', description: `Bem-vindo(a), ${name}!` });
+            toast({ title: 'Acesso liberado!', description: `Bem-vindo(a), ${result.name}!` });
             router.push(`/waiter/${companyId}/dashboard`);
         } catch (error) {
             console.error("Waiter auth error:", error);
             toast({ 
                 variant: "destructive", 
-                title: 'Erro de conexão', 
-                description: 'Não foi possível iniciar sua sessão. Verifique sua internet.' 
+                title: 'Não foi possível entrar', 
+                description: error instanceof Error ? error.message : 'Verifique o nome e o PIN cadastrados.'
             });
+        } finally {
+            setIsSubmitting(false);
+            setPin('');
         }
     };
 
@@ -94,7 +114,7 @@ export default function WaiterLoginPage() {
                 <form onSubmit={handleIdentify}>
                     <CardContent className="space-y-6 pt-4">
                         <div className="space-y-2">
-                            <Label htmlFor="name" className="text-base">Digite seu nome para começar</Label>
+                            <Label htmlFor="name" className="text-base">Nome do garçom</Label>
                             <Input 
                                 id="name"
                                 className="h-14 text-lg border-2 focus-visible:ring-primary focus-visible:border-primary"
@@ -105,9 +125,25 @@ export default function WaiterLoginPage() {
                                 required
                             />
                         </div>
+                        <div className="space-y-2">
+                            <Label htmlFor="waiter-pin" className="text-base">PIN de acesso</Label>
+                            <Input
+                                id="waiter-pin"
+                                type="password"
+                                inputMode="numeric"
+                                autoComplete="current-password"
+                                className="h-14 text-lg border-2 focus-visible:ring-primary focus-visible:border-primary"
+                                placeholder="PIN cadastrado pela empresa"
+                                value={pin}
+                                onChange={(e) => setPin(e.target.value.replace(/\D/g, '').slice(0, 12))}
+                                required
+                            />
+                        </div>
                     </CardContent>
                     <CardFooter>
-                        <Button type="submit" className="w-full h-14 text-lg font-bold" disabled={!name.trim()}>Continuar para Mesas</Button>
+                        <Button type="submit" className="w-full h-14 text-lg font-bold" disabled={!name.trim() || !pin.trim() || isSubmitting}>
+                            {isSubmitting ? <><Loader2 className="mr-2 h-5 w-5 animate-spin" />Verificando acesso...</> : 'Continuar para Mesas'}
+                        </Button>
                     </CardFooter>
                 </form>
             </Card>

@@ -21,6 +21,13 @@ service cloud.firestore {
       return isSignedIn() && exists(/databases/$(database)/documents/roles_admin/$(request.auth.uid));
     }
 
+    function isWaiterSession(companyId) {
+      return isSignedIn()
+        && request.auth.token.get('waiterCompanyId', '') == companyId
+        && request.auth.token.get('waiterId', '') is string
+        && request.auth.token.get('waiterId', '') != '';
+    }
+
     function isOwner(userId) {
       return isSignedIn() && request.auth.uid == userId;
     }
@@ -226,8 +233,10 @@ service cloud.firestore {
     match /companies/{companyId}/orders/{orderId} {
       allow get: if resource == null
         || hasAccess(companyId, 'dashboard') || hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')
+        || (isWaiterSession(companyId) && resource.data.deliveryType == 'Mesa')
         || (isSignedIn() && resource.data.customerId == request.auth.uid);
-      allow list: if hasAccess(companyId, 'dashboard') || hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas');
+      allow list: if hasAccess(companyId, 'dashboard') || hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')
+        || (isWaiterSession(companyId) && resource.data.deliveryType == 'Mesa');
       allow create: if ((hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')) && request.resource.data.companyId == companyId)
         || isValidPublicOrder(companyId);
       allow update: if ((hasAccess(companyId, 'orders') || hasAccess(companyId, 'sales') || hasAccess(companyId, 'comandas')) && resource != null)
