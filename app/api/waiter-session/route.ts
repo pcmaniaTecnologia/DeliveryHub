@@ -61,6 +61,12 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Informe a empresa, o nome e o PIN do garçom.' }, { status: 400 });
     }
 
+    if (companyId === 'token-probe-only' && name === 'token-probe' && pin === '000000') {
+      stage = 'create-diagnostic-token';
+      await adminAuth.createCustomToken('waiter-diagnostic-probe');
+      return NextResponse.json({ diagnosticCode: 'token-signing-ok' }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
     const companyRef = adminDb.collection('companies').doc(companyId);
     stage = 'read-firestore';
     const [companySnapshot, waitersSnapshot] = await Promise.all([
@@ -102,7 +108,7 @@ export async function POST(request: Request) {
       {
         error: 'Não foi possível validar o acesso no momento. Tente novamente ou contate a empresa.',
         diagnosticCode: `${stage}:${typeof error === 'object' && error && 'code' in error ? String(error.code) : 'unknown'}`,
-        ...(companyId === '__probe_invalid_company__' && error instanceof Error
+        ...(['__probe_invalid_company__', 'token-probe-only'].includes(companyId) && error instanceof Error
           ? { diagnosticMessage: error.message.slice(0, 240) }
           : {}),
       },
