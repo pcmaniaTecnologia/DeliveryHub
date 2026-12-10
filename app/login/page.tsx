@@ -5,8 +5,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft } from 'lucide-react';
 import { LoadingScreen } from '@/components/LoadingScreen';
-import { useUser, useAuth, useFirestore, useMemoFirebase, useDoc, initiateEmailSignIn } from '@/firebase';
-import { doc } from 'firebase/firestore';
+import { useUser, useAuth, useFirestore, initiateEmailSignIn } from '@/firebase';
+import { doc, getDocFromServer } from 'firebase/firestore';
 import { Button } from '@/components/ui/button';
 
 import { Input } from '@/components/ui/input';
@@ -24,22 +24,29 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const adminRoleRef = useMemoFirebase(() => {
-    if (!firestore || !user?.uid || user.isAnonymous) return null;
-    return doc(firestore, 'roles_admin', user.uid);
-  }, [firestore, user?.uid, user?.isAnonymous]);
-  const { data: adminRole, isLoading: isAdminRoleLoading } = useDoc(adminRoleRef);
+  const [roleCheckAttempt, setRoleCheckAttempt] = useState(0);
+  const [roleCheckFailed, setRoleCheckFailed] = useState(false);
 
   useEffect(() => {
-    if (!isUserLoading && user) {
-      if (user.isAnonymous || !user.email) {
-        void auth?.signOut();
-      } else if (!isAdminRoleLoading) {
-        // Super admins have no single company dashboard to load.
-        router.replace(adminRole ? '/admin' : '/dashboard');
-      }
+    if (isUserLoading || !user) return;
+    if (user.isAnonymous || !user.email) {
+      void auth?.signOut();
+      return;
     }
-  }, [user, isUserLoading, isAdminRoleLoading, adminRole, router, auth]);
+    if (!firestore) return;
+
+    let cancelled = false;
+    setRoleCheckFailed(false);
+    void getDocFromServer(doc(firestore, 'roles_admin', user.uid))
+      .then(role => {
+        if (!cancelled) router.replace(role.exists() ? '/admin' : '/dashboard');
+      })
+      .catch(() => {
+        if (!cancelled) setRoleCheckFailed(true);
+      });
+
+    return () => { cancelled = true; };
+  }, [user, isUserLoading, firestore, router, auth, roleCheckAttempt]);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -76,6 +83,14 @@ export default function LoginPage() {
   };
 
   if (isUserLoading || (user && user.email)) {
+    if (!isUserLoading && user && roleCheckFailed) {
+      return (
+        <div className="flex min-h-screen flex-col items-center justify-center gap-4 p-4 text-center">
+          <p role="alert">Não foi possível verificar as permissões da sua conta.</p>
+          <Button onClick={() => setRoleCheckAttempt(attempt => attempt + 1)}>Tentar novamente</Button>
+        </div>
+      );
+    }
     return <LoadingScreen />;
   }
 
