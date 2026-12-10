@@ -49,11 +49,9 @@ export async function POST(request: Request) {
 
   // Firebase App Hosting supplies K_SERVICE and its service identity, so this
   // branch can query Firestore and mint the waiter custom token safely.
-  let stage = 'validate-input';
-  let companyId = '';
   try {
     const body = await request.json();
-    companyId = typeof body?.companyId === 'string' ? body.companyId.trim() : '';
+    const companyId = typeof body?.companyId === 'string' ? body.companyId.trim() : '';
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     const pin = typeof body?.pin === 'string' ? body.pin.trim() : String(body?.pin ?? '').trim();
 
@@ -61,14 +59,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Informe a empresa, o nome e o PIN do garçom.' }, { status: 400 });
     }
 
-    if (companyId === 'token-probe-only' && name === 'token-probe' && pin === '000000') {
-      stage = 'create-diagnostic-token';
-      await adminAuth.createCustomToken('waiter-diagnostic-probe');
-      return NextResponse.json({ diagnosticCode: 'token-signing-ok' }, { headers: { 'Cache-Control': 'no-store' } });
-    }
-
     const companyRef = adminDb.collection('companies').doc(companyId);
-    stage = 'read-firestore';
     const [companySnapshot, waitersSnapshot] = await Promise.all([
       companyRef.get(),
       companyRef.collection('waiters').get(),
@@ -91,7 +82,6 @@ export async function POST(request: Request) {
     }
 
     const uid = `waiter_${companyId}_${match.id}`;
-    stage = 'create-custom-token';
     const customToken = await adminAuth.createCustomToken(uid, {
       waiterCompanyId: companyId,
       waiterId: match.id,
@@ -105,13 +95,7 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('Falha ao validar o acesso do garçom:', error);
     return NextResponse.json(
-      {
-        error: 'Não foi possível validar o acesso no momento. Tente novamente ou contate a empresa.',
-        diagnosticCode: `${stage}:${typeof error === 'object' && error && 'code' in error ? String(error.code) : 'unknown'}`,
-        ...(['__probe_invalid_company__', 'token-probe-only'].includes(companyId) && error instanceof Error
-          ? { diagnosticMessage: error.message.slice(0, 240) }
-          : {}),
-      },
+      { error: 'Não foi possível validar o acesso no momento. Tente novamente ou contate a empresa.' },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
