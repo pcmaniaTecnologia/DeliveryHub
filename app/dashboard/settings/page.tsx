@@ -28,7 +28,7 @@ import {
 } from '@/components/ui/table';
 import { BellRing, Clock, DollarSign, PlusCircle, Trash2, Copy, Printer, Crown, AlertTriangle, CheckCircle, Send, MoreHorizontal, Edit, UserRound } from 'lucide-react';
 import { useFirestore, useDoc, setDocument, useMemoFirebase, useUser, useCollection, addDocument, deleteDocument, updateDocument, useAuth, deleteAuthUser } from '@/firebase';
-import { doc, collection, serverTimestamp, getDoc, getDocs, query, where, limit } from 'firebase/firestore';
+import { doc, collection, serverTimestamp, getDoc, getDocs, query, where, limit, deleteField } from 'firebase/firestore';
 import { useToast } from '@/hooks/use-toast';
 import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger, DialogClose } from '@/components/ui/dialog';
@@ -501,6 +501,7 @@ export default function SettingsPage() {
   const [waiterName, setWaiterName] = useState('');
   const [waiterPhone, setWaiterPhone] = useState('');
   const [waiterPin, setWaiterPin] = useState('');
+  const [isSavingWaiter, setIsSavingWaiter] = useState(false);
   const [isEmployeeDialogOpen, setIsEmployeeDialogOpen] = useState(false);
   const [editingEmployee, setEditingEmployee] = useState<Employee | null>(null);
   const [employeeName, setEmployeeName] = useState('');
@@ -993,8 +994,8 @@ export default function SettingsPage() {
     setIsWaiterDialogOpen(true);
   };
 
-  const handleSaveWaiter = () => {
-    if (!waitersRef || !user || !settingsCompanyId) return;
+  const handleSaveWaiter = async () => {
+    if (!waitersRef || !user || !settingsCompanyId || isSavingWaiter) return;
     
     if (!waiterName.trim() || !waiterPin.trim()) {
       toast({
@@ -1014,33 +1015,46 @@ export default function SettingsPage() {
       return;
     }
 
-    const waiterData = {
+    const waiterData: Record<string, unknown> = {
       name: waiterName.trim(),
-      phone: waiterPhone.trim() || undefined,
       pin: waiterPin.trim(),
       isActive: true,
       companyId: settingsCompanyId,
-      createdAt: serverTimestamp(),
     };
 
-    if (editingWaiter) {
-      const waiterDocRef = doc(firestore!, 'companies', settingsCompanyId, 'waiters', editingWaiter.id);
-      updateDocument(waiterDocRef, waiterData).then(() => {
+    const phone = waiterPhone.trim();
+    if (phone) waiterData.phone = phone;
+
+    setIsSavingWaiter(true);
+    try {
+      if (editingWaiter) {
+        const waiterDocRef = doc(firestore!, 'companies', settingsCompanyId, 'waiters', editingWaiter.id);
+        if (!phone) waiterData.phone = deleteField();
+        await updateDocument(waiterDocRef, waiterData);
         toast({
           title: 'Garçom Atualizado!',
           description: `${waiterName} foi atualizado com sucesso.`,
         });
         setIsWaiterDialogOpen(false);
         setEditingWaiter(null);
-      });
-    } else {
-      addDocument(waitersRef, waiterData).then(() => {
+      } else {
+        waiterData.createdAt = serverTimestamp();
+        await addDocument(waitersRef, waiterData);
         toast({
           title: 'Garçom Adicionado!',
           description: `${waiterName} foi cadastrado com sucesso.`,
         });
         setIsWaiterDialogOpen(false);
+      }
+    } catch (error) {
+      console.error('Erro ao salvar garçom:', error);
+      toast({
+        variant: 'destructive',
+        title: 'Erro ao salvar garçom',
+        description: error instanceof Error ? error.message : 'Confira sua conexão e tente novamente.',
       });
+    } finally {
+      setIsSavingWaiter(false);
     }
   };
 
@@ -1603,7 +1617,9 @@ export default function SettingsPage() {
                 </div>
               </div>
               <DialogFooter>
-                <Button onClick={handleSaveWaiter}>Salvar</Button>
+                <Button onClick={handleSaveWaiter} disabled={isSavingWaiter}>
+                  {isSavingWaiter ? 'Salvando...' : 'Salvar'}
+                </Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
