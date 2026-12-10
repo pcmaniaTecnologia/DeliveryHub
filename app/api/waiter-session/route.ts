@@ -49,6 +49,7 @@ export async function POST(request: Request) {
 
   // Firebase App Hosting supplies K_SERVICE and its service identity, so this
   // branch can query Firestore and mint the waiter custom token safely.
+  let stage = 'validate-input';
   try {
     const body = await request.json();
     const companyId = typeof body?.companyId === 'string' ? body.companyId.trim() : '';
@@ -60,6 +61,7 @@ export async function POST(request: Request) {
     }
 
     const companyRef = adminDb.collection('companies').doc(companyId);
+    stage = 'read-firestore';
     const [companySnapshot, waitersSnapshot] = await Promise.all([
       companyRef.get(),
       companyRef.collection('waiters').get(),
@@ -82,6 +84,7 @@ export async function POST(request: Request) {
     }
 
     const uid = `waiter_${companyId}_${match.id}`;
+    stage = 'create-custom-token';
     const customToken = await adminAuth.createCustomToken(uid, {
       waiterCompanyId: companyId,
       waiterId: match.id,
@@ -95,7 +98,10 @@ export async function POST(request: Request) {
   } catch (error) {
     console.error('Falha ao validar o acesso do garçom:', error);
     return NextResponse.json(
-      { error: 'Não foi possível validar o acesso no momento. Tente novamente ou contate a empresa.' },
+      {
+        error: 'Não foi possível validar o acesso no momento. Tente novamente ou contate a empresa.',
+        diagnosticCode: `${stage}:${typeof error === 'object' && error && 'code' in error ? String(error.code) : 'unknown'}`,
+      },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
   }
