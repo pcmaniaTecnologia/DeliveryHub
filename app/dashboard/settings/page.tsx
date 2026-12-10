@@ -713,9 +713,13 @@ export default function SettingsPage() {
   useEffect(() => {
     if (typeof window !== 'undefined' && user?.uid) {
       setMenuLink(`${window.location.origin}/menu/${user.uid}`);
-      setWaiterLink(`${window.location.origin}/waiter/${user.uid}`);
     }
-  }, [user?.uid]);
+    setWaiterLink(
+      typeof window !== 'undefined' && settingsCompanyId
+        ? `${window.location.origin}/waiter/${settingsCompanyId}`
+        : ''
+    );
+  }, [user?.uid, settingsCompanyId]);
 
   const handleCopyToClipboard = (text: string) => {
     navigator.clipboard.writeText(text);
@@ -1293,7 +1297,7 @@ export default function SettingsPage() {
                     <Label htmlFor="waiter-link">Link das Comandas (Garçons)</Label>
                     <div className="flex items-center gap-2">
                       <Input id="waiter-link" value={waiterLink} readOnly disabled={isLoading} />
-                      <Button variant="outline" size="icon" onClick={() => handleCopyToClipboard(waiterLink)} disabled={isLoading}>
+                      <Button variant="outline" size="icon" onClick={() => handleCopyToClipboard(waiterLink)} disabled={isLoading || !waiterLink}>
                         <Copy className="h-4 w-4" />
                       </Button>
                     </div>
