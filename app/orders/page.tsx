@@ -82,7 +82,7 @@ export type Order = {
 };
 
 
-export const isFichaOrder = (order?: Order | null) => {
+const isFichaOrder = (order?: Order | null) => {
     if (!order) return false;
     return order.notes === 'Venda de Ficha Rápida' ||
            (!!order.customerName && order.customerName.toLowerCase().includes('ficha'));

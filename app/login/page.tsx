@@ -32,8 +32,8 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (!isUserLoading && user) {
-      if (user.isAnonymous) {
-        auth?.signOut();
+      if (user.isAnonymous || !user.email) {
+        void auth?.signOut();
       } else if (!isAdminRoleLoading) {
         // Super admins have no single company dashboard to load.
         router.replace(adminRole ? '/admin' : '/dashboard');
@@ -75,7 +75,7 @@ export default function LoginPage() {
     }
   };
 
-  if (isUserLoading || user) {
+  if (isUserLoading || (user && user.email)) {
     return <LoadingScreen />;
   }
 

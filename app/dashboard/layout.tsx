@@ -420,11 +420,17 @@ export default function DashboardLayout({
 
   useEffect(() => {
     if (!isUserLoading) {
-      if (!user || user.isAnonymous) {
-        router.push('/login');
+      if (!user) {
+        router.replace('/login');
+      } else if (user.isAnonymous || !user.email) {
+        // Company accounts are identified by e-mail. Guest/phone-only sessions
+        // cannot recover a company link and otherwise remain on this screen.
+        void auth.signOut()
+          .catch(error => console.warn('Não foi possível encerrar a sessão sem e-mail:', error))
+          .finally(() => router.replace('/login'));
       }
     }
-  }, [user, isUserLoading, router]);
+  }, [user, isUserLoading, auth, router]);
 
    useEffect(() => {
     // Skip subscription check when admin is impersonating
@@ -526,12 +532,17 @@ export default function DashboardLayout({
               ))}
             </div>
           )}
-          {user && !user.emailVerified && (
+          {user && user.email && !user.emailVerified && (
             <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/40 p-4">
               <p className="text-sm">Confirme o e-mail da conta para recuperar o vínculo da empresa.</p>
               <Button variant="outline" onClick={() => void handleSendVerificationEmail()} disabled={isSendingVerification}>
                 {isSendingVerification ? 'Enviando...' : 'Enviar confirmação'}
               </Button>
+            </div>
+          )}
+          {user && !user.email && (
+            <div className="mt-4 rounded-lg border bg-muted/40 p-4 text-sm">
+              Esta sessão não tem um e-mail associado. Você será levado ao login para entrar com o e-mail cadastrado na empresa.
             </div>
           )}
           <div className="mt-5 flex flex-wrap justify-end gap-2">
