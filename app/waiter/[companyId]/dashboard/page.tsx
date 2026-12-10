@@ -206,14 +206,6 @@ export default function WaiterDashboardPage() {
         }, {} as Record<string, { orders: any[], total: number }>);
     }, [allOrders, companyData]);
 
-    if (isLoadingCompany || isLoadingOrders || isChecking) {
-        return <div className="flex min-h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
-    }
-
-    if (!waiterName) {
-        return null;
-    }
-
     const numTables = companyData?.numberOfTables || 0;
     const visibleTableNumbers = useMemo(() => {
         const configured = Array.from({ length: numTables }, (_, i) => String(i + 1));
@@ -227,6 +219,14 @@ export default function WaiterDashboardPage() {
             return a.localeCompare(b, 'pt-BR');
         });
     }, [numTables, tableStates]);
+
+    if (isLoadingCompany || isLoadingOrders || isChecking) {
+        return <div className="flex min-h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+    }
+
+    if (!waiterName) {
+        return null;
+    }
 
     return (
         <div className="container mx-auto p-4 space-y-6 pt-8 pb-32">
