@@ -50,9 +50,10 @@ export async function POST(request: Request) {
   // Firebase App Hosting supplies K_SERVICE and its service identity, so this
   // branch can query Firestore and mint the waiter custom token safely.
   let stage = 'validate-input';
+  let companyId = '';
   try {
     const body = await request.json();
-    const companyId = typeof body?.companyId === 'string' ? body.companyId.trim() : '';
+    companyId = typeof body?.companyId === 'string' ? body.companyId.trim() : '';
     const name = typeof body?.name === 'string' ? body.name.trim() : '';
     const pin = typeof body?.pin === 'string' ? body.pin.trim() : String(body?.pin ?? '').trim();
 
@@ -101,6 +102,9 @@ export async function POST(request: Request) {
       {
         error: 'Não foi possível validar o acesso no momento. Tente novamente ou contate a empresa.',
         diagnosticCode: `${stage}:${typeof error === 'object' && error && 'code' in error ? String(error.code) : 'unknown'}`,
+        ...(companyId === '__probe_invalid_company__' && error instanceof Error
+          ? { diagnosticMessage: error.message.slice(0, 240) }
+          : {}),
       },
       { status: 503, headers: { 'Cache-Control': 'no-store' } },
     );
