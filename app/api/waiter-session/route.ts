@@ -4,6 +4,8 @@ import { adminAuth, adminDb } from '@/lib/firebase-admin';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
+const waiterAuthService = 'https://sistema25111993--studio-516051115-a8e0e.europe-west4.hosted.app/api/waiter-session';
+
 function normalizeName(value: unknown) {
   return typeof value === 'string'
     ? value.trim().normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLocaleLowerCase('pt-BR')
@@ -11,6 +13,42 @@ function normalizeName(value: unknown) {
 }
 
 export async function POST(request: Request) {
+  // Vercel does not have the Firebase Admin credentials. Forward requests to
+  // the Firebase App Hosting service, which runs with the project's identity.
+  if (!process.env.K_SERVICE) {
+    try {
+      const body = await request.json();
+      const response = await fetch(waiterAuthService, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
+      });
+      const contentType = response.headers.get('content-type') || '';
+      const responseText = await response.text();
+      let result: Record<string, unknown>;
+      try {
+        result = JSON.parse(responseText);
+      } catch {
+        console.error('Serviço de autenticação do garçom retornou resposta inválida:', response.status, contentType);
+        return NextResponse.json(
+          { error: `O serviço de autenticação está indisponível (HTTP ${response.status}). Tente novamente em instantes.` },
+          { status: 502, headers: { 'Cache-Control': 'no-store' } },
+        );
+      }
+      return NextResponse.json(result, { status: response.status, headers: { 'Cache-Control': 'no-store' } });
+    } catch (error) {
+      console.error('Falha ao encaminhar validação do garçom para o Firebase:', error);
+      return NextResponse.json(
+        { error: 'Não foi possível conectar ao serviço de autenticação. Tente novamente.' },
+        { status: 503, headers: { 'Cache-Control': 'no-store' } },
+      );
+    }
+  }
+
+  // Firebase App Hosting supplies K_SERVICE and its service identity, so this
+  // branch can query Firestore and mint the waiter custom token safely.
   try {
     const body = await request.json();
     const companyId = typeof body?.companyId === 'string' ? body.companyId.trim() : '';
