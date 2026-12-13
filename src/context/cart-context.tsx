@@ -11,7 +11,7 @@ export type SelectedVariant = {
 };
 
 export type CartItem = {
-    id: string; // Unique ID for the cart item instance (product.id + timestamp)
+    id: string;
     product: Product;
     quantity: number;
     notes?: string;
@@ -31,6 +31,7 @@ interface CartContextType {
 }
 
 const CartContext = createContext<CartContextType | undefined>(undefined);
+let cartItemSequence = 0;
 
 export const CartProvider = ({ children, companyId }: { children: ReactNode, companyId?: string }) => {
     const [cartItems, setCartItems] = useState<CartItem[]>([]);
@@ -60,13 +61,16 @@ export const CartProvider = ({ children, companyId }: { children: ReactNode, com
         const optionsPrice = selectedVariants.reduce((total, v) => total + v.price, 0);
         const finalPrice = product.price + optionsPrice;
         
-        // For products with variants, always add as a new item.
-        // For products without variants, check if it already exists.
-        const canMerge = !selectedVariants || selectedVariants.length === 0;
+        const canMerge = !product.isSoldByWeight && selectedVariants.length === 0;
+        const cartItemId = `${product.id}-${Date.now()}-${cartItemSequence++}`;
 
         setCartItems(prevItems => {
             if (canMerge) {
-                const existingItem = prevItems.find(item => item.product.id === product.id && (!item.selectedVariants || item.selectedVariants.length === 0));
+                const existingItem = prevItems.find(item =>
+                    item.product.id === product.id &&
+                    !item.product.isSoldByWeight &&
+                    !item.selectedVariants?.length
+                );
                 if (existingItem) {
                     return prevItems.map(item =>
                         item.id === existingItem.id
@@ -78,7 +82,7 @@ export const CartProvider = ({ children, companyId }: { children: ReactNode, com
             
             // Add as a new item
             const newCartItem: CartItem = {
-                id: `${product.id}-${Date.now()}`, // Create a unique ID for this specific cart instance
+                id: cartItemId,
                 product,
                 quantity,
                 notes,
