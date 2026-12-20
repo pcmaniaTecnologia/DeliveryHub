@@ -2,6 +2,24 @@
 @tailwind components;
 @tailwind utilities;
 
+.christmas-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: clamp(0.5rem, 3vw, 2rem);
+  padding: 0.4rem 0.75rem;
+  background: linear-gradient(105deg, #103d32, #176048 48%, #103d32);
+  border-bottom: 2px solid #d4af56;
+  color: #fff6df;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-align: center;
+}
+.christmas-sparkle { color: #f3d27d; letter-spacing: 0.15em; }
+@media (max-width: 380px) {
+  .christmas-sparkle { display: none; }
+}
+
 :root { --font-inter: Arial, Helvetica, sans-serif; }
 
 @keyframes cart-help-attention {
