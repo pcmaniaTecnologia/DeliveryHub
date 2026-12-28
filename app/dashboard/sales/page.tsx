@@ -1763,7 +1763,7 @@ export default function POSPage() {
                                 <Label htmlFor="notes" className="font-semibold">Observações (Opcional)</Label>
                                 <Textarea
                                     id="notes"
-                                    placeholder="Ex: sem cebola..."
+                                    placeholder="Escreva sua observação…"
                                     value={itemNotes}
                                     onChange={(e) => setItemNotes(e.target.value)}
                                     className="resize-none bg-muted/30"

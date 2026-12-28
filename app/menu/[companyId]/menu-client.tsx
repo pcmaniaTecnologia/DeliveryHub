@@ -2,6 +2,7 @@
 
 
 'use client';
+import { NewYearDecorations } from '../../../components/new-year-banner';
 
 import { logoAdjustmentStyle, type LogoAdjustments } from '@/lib/logo-adjustments';
 import { resolveLogoUrl } from '@/lib/logo-url';
@@ -316,7 +317,7 @@ const ProductDetailDialog = ({
                             <Label htmlFor="notes" className="font-semibold">Alguma observação?</Label>
                             <Textarea
                                 id="notes"
-                                placeholder="Ex: sem cebola, ponto da carne bem passado…"
+                                placeholder="Escreva sua observação…"
                                 value={notes}
                                 onChange={(e) => setNotes(e.target.value)}
                                 className="resize-none"
@@ -613,6 +614,7 @@ export default function MenuPage() {
         </header>
       ) : company ? (
         <header className="menu-brand-hero relative mb-7 overflow-hidden rounded-[1.75rem] border px-5 py-8 text-center sm:rounded-[2rem] sm:py-10">
+          <NewYearDecorations />
           <div className="relative mx-auto flex max-w-2xl flex-col items-center">
             {company.logoUrl && company.logoUrl !== failedLogoUrl ? (
               <div className="menu-logo-frame relative mb-5 h-36 w-36 overflow-hidden rounded-[2rem] bg-white p-3 sm:h-44 sm:w-44">

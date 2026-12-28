@@ -2,24 +2,30 @@
 @tailwind components;
 @tailwind utilities;
 
-.christmas-banner {
+
+.new-year-banner {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: clamp(0.5rem, 3vw, 2rem);
-  padding: 0.4rem 0.75rem;
-  background: linear-gradient(105deg, #103d32, #176048 48%, #103d32);
-  border-bottom: 2px solid #d4af56;
-  color: #fff6df;
-  font-size: 0.8rem;
+  gap: clamp(0.65rem, 3vw, 2.5rem);
+  padding: 0.35rem 0.75rem;
+  background: linear-gradient(105deg, #101b38, #253963 48%, #101b38);
+  border-bottom: 2px solid #d9b65d;
+  color: #fff3d1;
+  font-size: 0.85rem;
   font-weight: 600;
   text-align: center;
 }
-.christmas-sparkle { color: #f3d27d; letter-spacing: 0.15em; }
-@media (max-width: 380px) {
-  .christmas-sparkle { display: none; }
+.new-year-firework {
+  width: 27px;
+  height: 27px;
+  flex-shrink: 0;
+  color: #f1c96b;
 }
-
+.new-year-firework:last-child { color: #a9caff; }
+@media (max-width: 380px) {
+  .new-year-firework { width: 20px; height: 20px; }
+}
 :root { --font-inter: Arial, Helvetica, sans-serif; }
 
 @keyframes cart-help-attention {
@@ -230,3 +236,38 @@ body {
   }
 }
 
+
+/* Decoração de Ano Novo nas vitrines públicas. */
+.new-year-decorations {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 0;
+}
+.new-year-decoration-left, .new-year-decoration-right, .new-year-confetti {
+  position: absolute;
+  display: block;
+  color: #d6a744;
+}
+.new-year-decoration-left { top: 8%; left: 3%; transform: rotate(-12deg); }
+.new-year-decoration-right { top: 8%; right: 3%; transform: rotate(14deg); }
+.new-year-decorations .new-year-firework { width: clamp(30px, 6vw, 76px); height: auto; color: inherit; }
+.new-year-decoration-right { color: #80aff1; }
+.new-year-confetti { bottom: 12%; right: 5%; font-size: clamp(12px, 2vw, 22px); letter-spacing: .35em; }
+.vitrine-season-hero:has(.new-year-decorations) {
+  background: radial-gradient(ellipse at 90% 10%, #344d7b, transparent 55%), linear-gradient(120deg, #101b38, #1c3156);
+  box-shadow: 0 24px 60px -35px #1c3156;
+}
+.vitrine-season-hero:has(.new-year-decorations) > .relative { z-index: 1; }
+.menu-brand-hero:has(.new-year-decorations) {
+  background: radial-gradient(ellipse at top left, rgb(238 194 100 / 20%), transparent 55%),
+              radial-gradient(ellipse at top right, rgb(128 175 241 / 20%), transparent 55%), hsl(var(--card));
+  border-color: #c9a75e;
+}
+.menu-brand-hero:has(.new-year-decorations) > .relative { z-index: 1; }
+@media (max-width: 480px) {
+  .new-year-decoration-left { left: 1%; }
+  .new-year-decoration-right { right: 1%; }
+  .new-year-confetti { display: none; }
+}

@@ -1,4 +1,5 @@
 'use client';
+import { NewYearDecorations } from '../components/new-year-banner';
 
 import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
@@ -106,7 +107,8 @@ export default function HomePage() {
       </header>
 
       <main className="relative z-[1] mx-auto w-full max-w-7xl flex-1 px-4 pb-16 sm:px-8">
-        <section className="relative my-6 overflow-hidden rounded-[2rem] bg-[#102e2b] text-white shadow-[0_28px_70px_-36px_rgba(15,46,43,.65)] sm:my-9 sm:rounded-[2.5rem]">
+        <section className="vitrine-season-hero relative my-6 overflow-hidden rounded-[2rem] bg-[#102e2b] text-white shadow-[0_28px_70px_-36px_rgba(15,46,43,.65)] sm:my-9 sm:rounded-[2.5rem]">
+          <NewYearDecorations />
           <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-36 h-[28rem] w-[28rem] rounded-full bg-teal-400/20 blur-3xl" />
           <div aria-hidden="true" className="pointer-events-none absolute -bottom-48 left-1/3 h-[26rem] w-[26rem] rounded-full bg-amber-300/10 blur-3xl" />
           <div className="relative grid items-center gap-10 px-6 py-10 sm:px-10 sm:py-14 lg:grid-cols-[1.2fr_.8fr] lg:gap-14 lg:px-16 lg:py-[4.5rem]">

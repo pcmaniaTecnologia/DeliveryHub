@@ -1,5 +1,5 @@
 import type {Metadata} from 'next';
-import { ChristmasBanner } from '../components/christmas-banner';
+import { NewYearBanner } from '../components/new-year-banner';
 import './globals.css';
 import { Toaster } from '@/components/ui/toaster';
 import { FirebaseClientProvider } from '@/firebase/client-provider';
@@ -35,7 +35,7 @@ export default function RootLayout({
   return (
     <html lang="pt-BR">
       <body className="font-body antialiased">
-        <ChristmasBanner />
+        <NewYearBanner />
         <FirebaseClientProvider>
           <ImpersonationProvider>
             {children}

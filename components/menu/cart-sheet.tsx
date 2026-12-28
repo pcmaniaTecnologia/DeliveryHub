@@ -85,7 +85,7 @@ const CartItemCard = ({ item }: { item: CartItem }) => {
                     </div>
                 )}
                 <Textarea 
-                    placeholder='Observações (Ex: Sem cebola)'
+                    placeholder='Escreva sua observação…'
                     value={item.notes}
                     onChange={(e) => updateNotes(item.id, e.target.value)}
                     className="mt-2 text-xs min-h-[40px]"
