@@ -334,6 +334,39 @@ service cloud.firestore {
       allow delete: if hasAccess(companyId, 'customers') || hasAccess(companyId, 'sales');
     }
 
+    match /companies/{companyId}/suppliers/{supplierId} {
+      allow get, list: if hasAccess(companyId, 'payables');
+      allow create, update: if hasAccess(companyId, 'payables')
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0
+        && request.resource.data.name.size() <= 200
+        && request.resource.data.active is bool;
+      allow delete: if false;
+    }
+
+    match /companies/{companyId}/purchaseOrders/{orderId} {
+      allow get, list: if hasAccess(companyId, 'payables');
+      allow create: if hasAccess(companyId, 'payables')
+        && request.resource.data.status == 'ordered'
+        && request.resource.data.supplierId is string
+        && exists(/databases/$(database)/documents/companies/$(companyId)/suppliers/$(request.resource.data.supplierId))
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.items.size() <= 100
+        && request.resource.data.total is number && request.resource.data.total > 0
+        && request.resource.data.dueDate is timestamp
+        && !request.resource.data.keys().hasAny(['payableId']);
+      allow update: if hasAccess(companyId, 'payables')
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt', 'payableId'])
+        && (request.resource.data.status == resource.data.status
+          || (resource.data.status == 'ordered' && request.resource.data.status in ['received', 'cancelled']))
+        && (request.resource.data.get('payableId', '') == resource.data.get('payableId', '')
+          || (resource.data.get('payableId', '') == ''
+            && request.resource.data.payableId == 'purchase_' + orderId
+            && getAfter(/databases/$(database)/documents/companies/$(companyId)/payables/$(request.resource.data.payableId)).data.purchaseOrderId == orderId));
+      allow delete: if false;
+    }
+
     match /companies/{companyId}/payables/{payableId} {
       allow get, list: if hasAccess(companyId, 'payables');
       allow create: if hasAccess(companyId, 'payables');

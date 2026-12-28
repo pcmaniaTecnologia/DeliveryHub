@@ -371,7 +371,7 @@ export default function DashboardLayout({
     if (isLoadingMembership || !isRestrictedEmployee || !membershipData || !allowedAccess) return;
     const routeAccess: Record<string, string> = {
       '/dashboard/sales': 'sales', '/dashboard/customers': 'customers', '/dashboard/orders': 'orders',
-      '/dashboard/reports': 'reports', '/dashboard/receivables': 'receivables', '/dashboard/payables': 'payables',
+      '/dashboard/reports': 'reports', '/dashboard/receivables': 'receivables', '/dashboard/payables': 'payables', '/dashboard/suppliers': 'payables',
       '/dashboard/comandas': 'comandas', '/dashboard/products': 'products', '/dashboard/coupons': 'coupons',
       '/dashboard/couriers': 'couriers', '/dashboard/resellers': 'resellers', '/dashboard/cashier': 'sales',
     };
