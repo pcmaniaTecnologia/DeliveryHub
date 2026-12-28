@@ -1,7 +1,7 @@
 'use client';
 
-import { useMemo, useState, type KeyboardEvent } from 'react';
-import { collection, doc, orderBy, query, serverTimestamp, writeBatch, runTransaction, where, limit } from 'firebase/firestore';
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { collection, doc, orderBy, query, serverTimestamp, runTransaction, where, limit } from 'firebase/firestore';
 import { Handshake, Pencil, Plus, Trash2, PackagePlus, Trophy, Banknote, Boxes, TrendingUp, RotateCcw, CircleDollarSign, Search } from 'lucide-react';
 import { useCollection, useFirestore, useMemoFirebase, useUser, addDocument, updateDocument, deleteDocument } from '@/firebase';
 import { useDashboardCompany } from '../layout';
@@ -18,7 +18,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 
 type Reseller = { id: string; name: string; phone: string; email?: string; commissionRate?: number; isActive: boolean };
 type Product = { id: string; name: string; barcode?: string; price: number; resalePrice?: number; costPrice?: number; stock?: number; stockControlEnabled?: boolean; isActive?: boolean };
-type Withdrawal = { id: string; resellerId: string; resellerName: string; productId: string; productName: string; quantity: number; returnedQuantity?: number; settledQuantity?: number; unitPrice: number; unitCost: number; total: number; companyGain: number; note?: string; createdAt?: any; lastReturnedAt?: any };
+type WithdrawalCartItem = { productId: string; quantity: string };
+type Withdrawal = { id: string; withdrawalGroupId?: string; resellerId: string; resellerName: string; productId: string; productName: string; quantity: number; returnedQuantity?: number; settledQuantity?: number; unitPrice: number; unitCost: number; total: number; companyGain: number; note?: string; createdAt?: any; lastReturnedAt?: any };
 
 const money = (value: number) => `R$ ${value.toFixed(2).replace('.', ',')}`;
 
@@ -42,9 +43,9 @@ export default function ResellersPage() {
   const [summaryDateTo, setSummaryDateTo] = useState('');
   const [editingReseller, setEditingReseller] = useState<Reseller | null>(null);
   const [selectedResellerId, setSelectedResellerId] = useState('');
-  const [selectedProductId, setSelectedProductId] = useState('');
+  const [withdrawalItems, setWithdrawalItems] = useState<WithdrawalCartItem[]>([]);
+  const productSearchRef = useRef<HTMLInputElement>(null);
   const [productSearch, setProductSearch] = useState('');
-  const [quantity, setQuantity] = useState('1');
   const [note, setNote] = useState('');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -62,17 +63,17 @@ export default function ResellersPage() {
   const { data: withdrawals, isLoading: loadingWithdrawals } = useCollection<Withdrawal>(withdrawalsRef);
   const { data: openCashSessions } = useCollection<{ id: string; status: string }>(openCashSessionRef);
   const openCashSession = openCashSessions?.[0];
-  const selectedProduct = products?.find(product => product.id === selectedProductId);
   const matchingProducts = (products || []).filter(product => {
     if (product.isActive === false) return false;
     const term = productSearch.trim().toLocaleLowerCase('pt-BR');
     return !term || product.name.toLocaleLowerCase('pt-BR').includes(term) || product.barcode?.toLocaleLowerCase('pt-BR').includes(term);
   }).slice(0, 8);
-  const numericQuantity = Math.max(0, Number(quantity) || 0);
-  const unitResalePrice = selectedProduct?.resalePrice ?? selectedProduct?.price ?? 0;
-  const unitCost = selectedProduct?.costPrice ?? 0;
-  const currentTotal = unitResalePrice * numericQuantity;
-  const currentGain = (unitResalePrice - unitCost) * numericQuantity;
+  const cartTotals = withdrawalItems.reduce((sum, item) => {
+    const product = products?.find(p => p.id === item.productId);
+    const qty = Math.max(0, Number(item.quantity) || 0);
+    const price = product?.resalePrice ?? product?.price ?? 0;
+    return { total: sum.total + price * qty, gain: sum.gain + (price - (product?.costPrice ?? 0)) * qty };
+  }, { total: 0, gain: 0 });
   const summaryWithdrawals = useMemo(() => (withdrawals || []).filter(item => {
     if (!summaryDateFrom && !summaryDateTo) return true;
     const date = item.createdAt?.toDate?.();
@@ -117,8 +118,13 @@ export default function ResellersPage() {
   };
 
   const selectWithdrawalProduct = (product: Product) => {
-    setSelectedProductId(product.id);
+    setWithdrawalItems(items => {
+      const existing = items.find(item => item.productId === product.id);
+      return existing ? items.map(item => item.productId === product.id ? { ...item, quantity: String((Number(item.quantity) || 0) + 1) } : item)
+        : [...items, { productId: product.id, quantity: '1' }];
+    });
     setProductSearch('');
+    productSearchRef.current?.focus();
   };
 
   const handleProductSearchKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
@@ -153,18 +159,35 @@ export default function ResellersPage() {
   const saveWithdrawal = async () => {
     if (!firestore || !activeCompanyId) return;
     const reseller = resellers?.find(item => item.id === selectedResellerId);
-    const product = products?.find(item => item.id === selectedProductId);
-    if (!reseller || !product || numericQuantity <= 0) { toast({ title: 'Selecione o revendedor, o produto e uma quantidade válida.', variant: 'destructive' }); return; }
-    if (product.stockControlEnabled && numericQuantity > (product.stock ?? 0)) { toast({ title: 'Estoque insuficiente.', description: `Estoque disponível: ${product.stock ?? 0}.`, variant: 'destructive' }); return; }
+    if (!reseller || !withdrawalItems.length || withdrawalItems.some(item => !Number.isSafeInteger(Number(item.quantity)) || Number(item.quantity) < 1)) {
+      toast({ title: 'Selecione o revendedor e informe quantidades inteiras válidas para os produtos.', variant: 'destructive' }); return;
+    }
     setIsSaving(true);
     try {
-      const batch = writeBatch(firestore);
-      const withdrawalRef = doc(collection(firestore, `companies/${activeCompanyId}/resellerWithdrawals`));
-      batch.set(withdrawalRef, { resellerId: reseller.id, resellerName: reseller.name, productId: product.id, productName: product.name, quantity: numericQuantity, unitPrice: product.resalePrice ?? product.price ?? 0, unitCost: product.costPrice ?? 0, total: (product.resalePrice ?? product.price ?? 0) * numericQuantity, companyGain: ((product.resalePrice ?? product.price ?? 0) - (product.costPrice ?? 0)) * numericQuantity, note: note.trim(), companyId: activeCompanyId, createdAt: serverTimestamp() });
-      if (product.stockControlEnabled) batch.update(doc(firestore, `companies/${activeCompanyId}/products`, product.id), { stock: (product.stock ?? 0) - numericQuantity });
-      await batch.commit();
-      toast({ title: 'Retirada registrada.', description: `${numericQuantity} × ${product.name} para ${reseller.name}.` });
-      setWithdrawalOpen(false); setSelectedResellerId(''); setSelectedProductId(''); setQuantity('1'); setNote('');
+      const withdrawalCollection = collection(firestore, `companies/${activeCompanyId}/resellerWithdrawals`);
+      const groupId = doc(withdrawalCollection).id;
+      const lines = withdrawalItems.map(item => ({ ...item, productRef: doc(firestore, `companies/${activeCompanyId}/products`, item.productId), withdrawalRef: doc(withdrawalCollection) }));
+      await runTransaction(firestore, async transaction => {
+        const snapshots = await Promise.all(lines.map(line => transaction.get(line.productRef)));
+        const currentProducts = snapshots.map(snapshot => {
+          if (!snapshot.exists()) throw new Error('Um produto não foi encontrado. Atualize a lista.');
+          return snapshot.data() as Product;
+        });
+        currentProducts.forEach((product, index) => {
+          if (product.isActive === false) throw new Error(`${product.name} está inativo.`);
+          if (product.stockControlEnabled && Number(lines[index].quantity) > Number(product.stock ?? 0)) throw new Error(`Estoque insuficiente para ${product.name}. Disponível: ${product.stock ?? 0}.`);
+        });
+        lines.forEach((line, index) => {
+          const product = currentProducts[index];
+          const qty = Number(line.quantity);
+          const unitPrice = product.resalePrice ?? product.price ?? 0;
+          const unitCost = product.costPrice ?? 0;
+          transaction.set(line.withdrawalRef, { withdrawalGroupId: groupId, resellerId: reseller.id, resellerName: reseller.name, productId: line.productId, productName: product.name, quantity: qty, unitPrice, unitCost, total: unitPrice * qty, companyGain: (unitPrice - unitCost) * qty, note: note.trim(), companyId: activeCompanyId, createdAt: serverTimestamp() });
+          if (product.stockControlEnabled) transaction.update(line.productRef, { stock: Number(product.stock ?? 0) - qty });
+        });
+      });
+      toast({ title: 'Retirada registrada.', description: `${lines.length} produto(s) para ${reseller.name}.` });
+      setWithdrawalOpen(false); setSelectedResellerId(''); setWithdrawalItems([]); setProductSearch(''); setNote('');
     } catch (error) { console.error('Erro ao registrar retirada:', error); toast({ title: 'Erro ao registrar retirada.', description: error instanceof Error ? error.message : 'Tente novamente.', variant: 'destructive' }); }
     finally { setIsSaving(false); }
   };
@@ -245,7 +268,7 @@ export default function ResellersPage() {
 
   return <div className="space-y-6 pb-10">
     <div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center"><div><h1 className="flex items-center gap-2 text-3xl font-bold tracking-tight text-primary"><Handshake className="h-8 w-8" />Revendedores</h1><p className="mt-1 text-muted-foreground">Cadastre revendedores, registre as mercadorias retiradas e acompanhe valores e ganhos.</p></div>
-      {canManage && <div className="flex gap-2"><Button variant="outline" onClick={() => { setSelectedResellerId(''); setSelectedProductId(''); setProductSearch(''); setQuantity('1'); setNote(''); setWithdrawalOpen(true); }} disabled={!resellers?.length || !products?.length}><PackagePlus className="mr-2 h-4 w-4" />Registrar retirada</Button><Button onClick={() => openDialog()}><Plus className="mr-2 h-4 w-4" />Adicionar Revendedor</Button></div>}
+      {canManage && <div className="flex gap-2"><Button variant="outline" onClick={() => { setSelectedResellerId(''); setWithdrawalItems([]); setProductSearch(''); setNote(''); setWithdrawalOpen(true); }} disabled={!resellers?.length || !products?.length}><PackagePlus className="mr-2 h-4 w-4" />Registrar retirada</Button><Button onClick={() => openDialog()}><Plus className="mr-2 h-4 w-4" />Adicionar Revendedor</Button></div>}
     </div>
 
     <Card><CardContent className="flex flex-col gap-3 p-4 sm:flex-row sm:items-end"><div className="flex-1"><p className="mb-3 text-sm font-medium">Período dos indicadores e do ranking</p><div className="grid gap-3 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="summary-date-from">Data inicial</Label><Input id="summary-date-from" type="date" value={summaryDateFrom} onChange={event => setSummaryDateFrom(event.target.value)} /></div><div className="space-y-2"><Label htmlFor="summary-date-to">Data final</Label><Input id="summary-date-to" type="date" value={summaryDateTo} onChange={event => setSummaryDateTo(event.target.value)} /></div></div></div><Button type="button" variant="outline" onClick={() => { setSummaryDateFrom(''); setSummaryDateTo(''); }}>Limpar período</Button></CardContent></Card>
@@ -269,13 +292,13 @@ export default function ResellersPage() {
         <div className="overflow-x-auto"><Table><TableHeader><TableRow><TableHead>Data</TableHead><TableHead>Revendedor</TableHead><TableHead>Produto</TableHead><TableHead>Qtd. retirada</TableHead><TableHead>Devolvida</TableHead><TableHead>Acertada</TableHead><TableHead>Em posse</TableHead><TableHead>A pagar</TableHead><TableHead>Valor em posse</TableHead><TableHead>Ganho estimado</TableHead><TableHead>Observação</TableHead><TableHead className="text-right">Ação</TableHead></TableRow></TableHeader><TableBody>
       {!withdrawals?.length && <TableRow><TableCell colSpan={12} className="py-12 text-center text-muted-foreground">Nenhuma retirada registrada. Use “Registrar retirada” para começar.</TableCell></TableRow>}
       {!!withdrawals?.length && !filteredWithdrawals.length && <TableRow><TableCell colSpan={12} className="py-12 text-center text-muted-foreground">Nenhuma mercadoria encontrada com esses filtros.</TableCell></TableRow>}
-      {filteredWithdrawals.map(item => { const returned = Number(item.returnedQuantity || 0); const settled = Number(item.settledQuantity || 0); const held = Math.max(0, Number(item.quantity || 0) - returned); const unpaid = Math.max(0, held - settled); const dueAmount = unpaid * Number(item.unitPrice || 0); const amount = held * Number(item.unitPrice || 0); const gain = held * (Number(item.unitPrice || 0) - Number(item.unitCost || 0)); const returnable = Math.max(0, unpaid); return <TableRow key={item.id}><TableCell className="whitespace-nowrap">{item.createdAt?.toDate ? item.createdAt.toDate().toLocaleString('pt-BR') : '—'}</TableCell><TableCell>{item.resellerName}</TableCell><TableCell className="font-medium">{item.productName}</TableCell><TableCell>{item.quantity}</TableCell><TableCell>{returned}</TableCell><TableCell>{settled}</TableCell><TableCell>{held}</TableCell><TableCell>{money(dueAmount)}</TableCell><TableCell>{money(amount)}</TableCell><TableCell>{money(gain)}</TableCell><TableCell>{item.note || '—'}</TableCell><TableCell className="text-right">{returnable > 0 && canManage && <Button variant="outline" size="sm" onClick={() => { setReturningItem(item); setReturnQuantity(String(returnable)); }}><RotateCcw className="mr-2 h-4 w-4" />Devolver</Button>}</TableCell></TableRow>; })}
+      {filteredWithdrawals.map(item => { const returned = Number(item.returnedQuantity || 0); const settled = Number(item.settledQuantity || 0); const held = Math.max(0, Number(item.quantity || 0) - returned); const unpaid = Math.max(0, held - settled); const dueAmount = unpaid * Number(item.unitPrice || 0); const amount = held * Number(item.unitPrice || 0); const gain = held * (Number(item.unitPrice || 0) - Number(item.unitCost || 0)); const returnable = Math.max(0, unpaid); return <TableRow key={item.id}><TableCell className="whitespace-nowrap">{item.createdAt?.toDate ? item.createdAt.toDate().toLocaleString('pt-BR') : '—'}</TableCell><TableCell>{item.resellerName}</TableCell><TableCell className="font-medium">{item.productName}{item.withdrawalGroupId && <p className="text-xs font-normal text-muted-foreground">Retirada {item.withdrawalGroupId.slice(0, 8).toUpperCase()}</p>}</TableCell><TableCell>{item.quantity}</TableCell><TableCell>{returned}</TableCell><TableCell>{settled}</TableCell><TableCell>{held}</TableCell><TableCell>{money(dueAmount)}</TableCell><TableCell>{money(amount)}</TableCell><TableCell>{money(gain)}</TableCell><TableCell>{item.note || '—'}</TableCell><TableCell className="text-right">{returnable > 0 && canManage && <Button variant="outline" size="sm" onClick={() => { setReturningItem(item); setReturnQuantity(String(returnable)); }}><RotateCcw className="mr-2 h-4 w-4" />Devolver</Button>}</TableCell></TableRow>; })}
     </TableBody></Table></div></CardContent></Card></section>
 
     <Dialog open={dialogOpen} onOpenChange={setDialogOpen}><DialogContent className="sm:max-w-[480px]"><DialogHeader><DialogTitle>{editingReseller ? 'Editar Revendedor' : 'Adicionar Revendedor'}</DialogTitle></DialogHeader><div className="grid gap-4 py-4"><div className="space-y-2"><Label htmlFor="reseller-name">Nome</Label><Input id="reseller-name" value={name} onChange={event => setName(event.target.value)} disabled={isSaving} /></div><div className="space-y-2"><Label htmlFor="reseller-phone">Telefone</Label><Input id="reseller-phone" value={phone} onChange={event => setPhone(event.target.value)} disabled={isSaving} /></div><div className="space-y-2"><Label htmlFor="reseller-email">E-mail (opcional)</Label><Input id="reseller-email" type="email" value={email} onChange={event => setEmail(event.target.value)} disabled={isSaving} /></div><div className="space-y-2"><Label htmlFor="reseller-commission">Comissão (%) (opcional)</Label><Input id="reseller-commission" type="number" min="0" step="0.01" value={commissionRate} onChange={event => setCommissionRate(event.target.value)} disabled={isSaving} /><p className="text-xs text-muted-foreground">O ganho exibido usa preço de revenda menos custo do produto.</p></div><div className="flex items-center justify-between rounded-lg border p-3"><Label htmlFor="reseller-active">Revendedor ativo</Label><Switch id="reseller-active" checked={isActive} onCheckedChange={setIsActive} disabled={isSaving} /></div></div><DialogFooter><Button variant="outline" onClick={() => setDialogOpen(false)} disabled={isSaving}>Cancelar</Button><Button onClick={saveReseller} disabled={isSaving}>{isSaving ? 'Salvando...' : 'Salvar Revendedor'}</Button></DialogFooter></DialogContent></Dialog>
 
     <Dialog open={withdrawalOpen} onOpenChange={setWithdrawalOpen}>
-      <DialogContent className="sm:max-w-[560px]">
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[680px]">
         <DialogHeader><DialogTitle>Registrar retirada de mercadorias</DialogTitle></DialogHeader>
         <div className="grid gap-4 py-4">
           <div className="space-y-2">
@@ -286,11 +309,12 @@ export default function ResellersPage() {
             </Select>
           </div>
           <div className="space-y-2">
-            <Label htmlFor="withdrawal-product-search">Produto</Label>
+            <Label htmlFor="withdrawal-product-search">Adicionar produtos</Label>
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
               <Input
                 id="withdrawal-product-search"
+                ref={productSearchRef}
                 className="pl-9"
                 value={productSearch}
                 onChange={event => setProductSearch(event.target.value)}
@@ -306,14 +330,26 @@ export default function ResellersPage() {
               </button>)}
               {!matchingProducts.length && <p className="p-3 text-sm text-muted-foreground">Nenhum produto encontrado.</p>}
             </div>}
-            {selectedProduct && <div className="rounded-md border bg-muted/40 p-3 text-sm"><div className="flex items-center justify-between gap-3"><span className="font-medium">Selecionado: {selectedProduct.name}</span><Button type="button" variant="ghost" size="sm" onClick={() => setSelectedProductId('')}>Trocar</Button></div><p className="mt-1 text-xs text-muted-foreground">Preço de revenda: {money(unitResalePrice)} · Custo: {money(unitCost)}{selectedProduct.stockControlEnabled ? ` · Estoque: ${selectedProduct.stock ?? 0}` : ''}</p></div>}
-            <p className="text-xs text-muted-foreground">Digite para buscar. Para bipar, clique no campo e leia o código de barras.</p>
+            <p className="text-xs text-muted-foreground">Selecione um produto ou leia o código de barras para adicioná-lo à lista. Repita para incluir outros.</p>
           </div>
-          <div className="space-y-2"><Label htmlFor="withdrawal-quantity">Quantidade</Label><Input id="withdrawal-quantity" type="number" min="1" step="1" value={quantity} onChange={event => setQuantity(event.target.value)} /></div>
+          <div className="space-y-2"><Label>Produtos da retirada ({withdrawalItems.length})</Label>
+            {!withdrawalItems.length && <p className="rounded-md border border-dashed p-4 text-sm text-muted-foreground">Nenhum produto adicionado.</p>}
+            {withdrawalItems.map(item => {
+              const product = products?.find(p => p.id === item.productId);
+              if (!product) return null;
+              const price = product.resalePrice ?? product.price ?? 0;
+              return <div key={item.productId} className="flex flex-wrap items-center gap-3 rounded-md border bg-muted/30 p-3">
+                <div className="min-w-32 flex-1"><p className="font-medium">{product.name}</p><p className="text-xs text-muted-foreground">{money(price)} / unidade{product.stockControlEnabled ? ` · Estoque: ${product.stock ?? 0}` : ''}</p></div>
+                <div className="space-y-1"><Label htmlFor={'withdrawal-qty-' + item.productId} className="text-xs">Quantidade</Label><Input id={'withdrawal-qty-' + item.productId} className="w-20" type="number" min="1" step="1" value={item.quantity} onChange={event => setWithdrawalItems(items => items.map(line => line.productId === item.productId ? { ...line, quantity: event.target.value } : line))} /></div>
+                <strong className="text-sm">{money(price * Math.max(0, Number(item.quantity) || 0))}</strong>
+                <Button type="button" variant="ghost" size="icon" aria-label={'Excluir ' + product.name} onClick={() => setWithdrawalItems(items => items.filter(line => line.productId !== item.productId))}><Trash2 className="h-4 w-4 text-destructive" /></Button>
+              </div>;
+            })}
+          </div>
           <div className="space-y-2"><Label htmlFor="withdrawal-note">Observação (opcional)</Label><Input id="withdrawal-note" value={note} onChange={event => setNote(event.target.value)} placeholder="Ex.: retirada para venda da semana" /></div>
-          <div className="rounded-lg border bg-muted/40 p-4 text-sm"><div className="flex justify-between"><span>Valor de revenda</span><strong>{money(currentTotal)}</strong></div><div className="mt-2 flex justify-between"><span>Ganho estimado da empresa</span><strong>{money(currentGain)}</strong></div></div>
+          <div className="rounded-lg border bg-muted/40 p-4 text-sm"><div className="flex justify-between"><span>Valor de revenda</span><strong>{money(cartTotals.total)}</strong></div><div className="mt-2 flex justify-between"><span>Ganho estimado da empresa</span><strong>{money(cartTotals.gain)}</strong></div></div>
         </div>
-        <DialogFooter><Button variant="outline" onClick={() => setWithdrawalOpen(false)} disabled={isSaving}>Cancelar</Button><Button onClick={saveWithdrawal} disabled={isSaving || !selectedResellerId || !selectedProductId}>{isSaving ? 'Salvando...' : 'Registrar retirada'}</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={() => setWithdrawalOpen(false)} disabled={isSaving}>Cancelar</Button><Button onClick={saveWithdrawal} disabled={isSaving || !selectedResellerId || !withdrawalItems.length}>{isSaving ? 'Salvando...' : 'Registrar retirada'}</Button></DialogFooter>
       </DialogContent>
     </Dialog>
 
