@@ -1,5 +1,6 @@
 'use client';
 
+import { getOrderWhatsAppMessage } from '@/lib/whatsapp-order-messages';
 import React, { useState } from 'react';
 import { useUser, useFirestore, useCollection, useMemoFirebase, useDoc, updateDocument, errorEmitter, FirestorePermissionError } from '@/firebase';
 import { collection, doc, type Timestamp, query, limit, orderBy } from 'firebase/firestore';
@@ -44,7 +45,8 @@ type Company = {
     name: string;
     soundNotificationEnabled: boolean;
     autoPrintEnabled: boolean;
-    whatsappMessageTemplates?: string;
+    whatsappTemplates?: unknown;
+    whatsappMessageTemplates?: unknown;
 };
 
 type OrderItem = {
@@ -143,26 +145,9 @@ export default function OrdersPage() {
         if (!firestore || !user || !companyData) return;
         
         // Gerar a mensagem e abrir a aba ANTES da Promise para evitar bloqueio de Pop-up (Popup Blocker do Chrome)
-        const templates = companyData.whatsappMessageTemplates ? JSON.parse(companyData.whatsappMessageTemplates) : {};
-        let messageTemplate = '';
-        
-        switch (status) {
-            case 'Em preparo':
-                messageTemplate = templates.received || "Olá {cliente}, seu pedido nº {pedido_id} foi recebido e já estamos preparando tudo! 🍔";
-                break;
-            case 'Saiu para entrega':
-                messageTemplate = templates.delivery || "Boas notícias, {cliente}! Seu pedido nº {pedido_id} acabou de sair para entrega! 🛵";
-                break;
-            case 'Pronto para retirada':
-                messageTemplate = templates.ready || "Ei, {cliente}! Seu pedido nº {pedido_id} está pronto para retirada. 😊";
-                break;
-        }
+        const message = getOrderWhatsAppMessage(companyData, status, order);
 
-        if (messageTemplate && order.customerPhone) {
-            const message = messageTemplate
-                .replace('{cliente}', order.customerName || 'Cliente')
-                .replace('{pedido_id}', order.id.substring(0, 6).toUpperCase());
-
+        if (message && order.customerPhone) {
             const whatsappUrl = `https://wa.me/55${order.customerPhone.replace(/\D/g, '')}?text=${encodeURIComponent(message)}`;
             window.open(whatsappUrl, '_blank');
         }

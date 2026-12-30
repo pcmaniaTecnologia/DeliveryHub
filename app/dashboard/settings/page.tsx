@@ -1,5 +1,6 @@
 'use client';
 
+import { defaultWhatsAppTemplates, getWhatsAppTemplates } from '@/lib/whatsapp-order-messages';
 import { useState, useEffect } from 'react';
 import { LogoAdjustmentEditor } from '@/components/logo-adjustment-editor';
 import { resolveLogoUrl } from '@/lib/logo-url';
@@ -167,7 +168,8 @@ type CompanySettingsData = {
     paymentMethods?: any;
     pixKey?: any;
     businessHours?: any;
-    whatsappTemplates?: any;
+    whatsappTemplates?: unknown;
+    whatsappMessageTemplates?: unknown;
 };
 
 type PlatformSettings = {
@@ -595,11 +597,8 @@ export default function SettingsPage() {
     sunday: { isOpen: false, openTime: '', closeTime: '', slots: [{ openTime: '', closeTime: '' }] },
   });
 
-  const [whatsappTemplates, setWhatsappTemplates] = useState<WhatsAppTemplates>({
-      received: 'Olá {cliente}, seu pedido nº {pedido_id} foi recebido e já estamos preparando tudo! 🍔',
-      delivery: 'Boas notícias, {cliente}! Seu pedido nº {pedido_id} acabou de sair para entrega e logo chegará até você! 🛵',
-      ready: 'Ei, {cliente}! Seu pedido nº {pedido_id} está prontinho te esperando para retirada. 😊',
-  });
+  const [whatsappTemplates, setWhatsappTemplates] = useState<WhatsAppTemplates>(defaultWhatsAppTemplates);
+  const [isSavingMessages, setIsSavingMessages] = useState(false);
   const [deleteReason, setDeleteReason] = useState('');
   const [deleteAdminPassword, setDeleteAdminPassword] = useState('');
   const [isDeletingCompany, setIsDeletingCompany] = useState(false);
@@ -698,14 +697,6 @@ export default function SettingsPage() {
         } catch (e) {
           console.error("Error parsing business hours", e);
         }
-      }
-      if (companyData.whatsappTemplates) {
-          try {
-              const templates = JSON.parse(companyData.whatsappTemplates);
-              setWhatsappTemplates(templates);
-          } catch(e) {
-               console.error("Error parsing whatsapp templates", e);
-          }
       }
     }
   }, [companyData]);
@@ -973,15 +964,32 @@ export default function SettingsPage() {
     updateDocument(zoneRef, { isActive });
   }
 
-  const handleSaveMessages = () => {
-    if (!companyRef || !user) return;
-    const whatsappTemplatesString = JSON.stringify(whatsappTemplates);
-    setDocument(companyRef, { whatsappTemplates: whatsappTemplatesString, ...(settingsCompanyId === user.uid ? { ownerId: user.uid } : {}) }, { merge: true }).then(() => {
-        toast({
-            title: 'Mensagens Salvas!',
-            description: 'Seus modelos de WhatsApp foram atualizados.',
-        });
-    });
+  const savedWhatsAppTemplates = companyData?.whatsappTemplates;
+  const legacyWhatsAppTemplates = companyData?.whatsappMessageTemplates;
+  useEffect(() => {
+    setWhatsappTemplates(getWhatsAppTemplates({
+      whatsappTemplates: savedWhatsAppTemplates,
+      whatsappMessageTemplates: legacyWhatsAppTemplates,
+    }));
+  }, [settingsCompanyId, savedWhatsAppTemplates, legacyWhatsAppTemplates]);
+
+  const handleSaveMessages = async () => {
+    if (!companyRef || !user || isSavingMessages) return;
+    setIsSavingMessages(true);
+    try {
+      await setDocument(companyRef, {
+        whatsappTemplates: JSON.stringify(whatsappTemplates),
+        ...(settingsCompanyId === user.uid ? { ownerId: user.uid } : {}),
+      }, { merge: true });
+      toast({
+        title: 'Mensagens salvas',
+        description: 'Seus modelos de WhatsApp foram atualizados.',
+      });
+    } catch {
+      toast({ variant: 'destructive', title: 'Não foi possível salvar os modelos' });
+    } finally {
+      setIsSavingMessages(false);
+    }
   };
 
   const handleOpenWaiterDialog = (waiter: Waiter | null = null) => {
@@ -1514,19 +1522,19 @@ export default function SettingsPage() {
             <CardContent className="space-y-6">
               <div className="space-y-2">
                 <Label htmlFor="msg-received">Pedido em Preparo</Label>
-                <Textarea id="msg-received" value={whatsappTemplates.received} onChange={(e) => setWhatsappTemplates({...whatsappTemplates, received: e.target.value})} disabled={isLoading} />
+                <Textarea id="msg-received" value={whatsappTemplates.received} onChange={(e) => setWhatsappTemplates({...whatsappTemplates, received: e.target.value})} disabled={isLoading || isSavingMessages} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="msg-delivery">Saiu para Entrega</Label>
-                <Textarea id="msg-delivery" value={whatsappTemplates.delivery} onChange={(e) => setWhatsappTemplates({...whatsappTemplates, delivery: e.target.value})} disabled={isLoading} />
+                <Textarea id="msg-delivery" value={whatsappTemplates.delivery} onChange={(e) => setWhatsappTemplates({...whatsappTemplates, delivery: e.target.value})} disabled={isLoading || isSavingMessages} />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="msg-ready">Pronto para Retirada</Label>
-                <Textarea id="msg-ready" value={whatsappTemplates.ready} onChange={(e) => setWhatsappTemplates({...whatsappTemplates, ready: e.target.value})} disabled={isLoading} />
+                <Textarea id="msg-ready" value={whatsappTemplates.ready} onChange={(e) => setWhatsappTemplates({...whatsappTemplates, ready: e.target.value})} disabled={isLoading || isSavingMessages} />
               </div>
             </CardContent>
             <CardFooter>
-              <Button onClick={handleSaveMessages} disabled={isLoading}>Salvar Modelos</Button>
+              <Button onClick={handleSaveMessages} disabled={isLoading || isSavingMessages}>Salvar Modelos</Button>
             </CardFooter>
           </Card>
         </TabsContent>
